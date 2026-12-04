@@ -85,8 +85,14 @@ class NativePaletteEditor(InstrumentDialog):
     kind='palette_native'
     def __init__(self,owner,settings,title):
         super().__init__(owner,Qt.WindowType.Tool);self.owner=owner;self.loading=True;self.controls={};self.curve_index=0;self.channel_refs=();self.source_dirty=set();self.watched_documents={}
+        self.direct_gas_input = False
         self.setWindowTitle(title);self.resize(680,740);root=QVBoxLayout(self)
         self.bypass=QCheckBox('Bypass');self.bypass.toggled.connect(owner.schedule);root.addWidget(self.bypass)
+        self.regular_inputs=QPushButton('Clear saved gas link')
+        self.regular_inputs.setToolTip('Clear a saved missing link. Directly connected Multichannel Stretch is still detected automatically.')
+        self.regular_inputs.clicked.connect(self.clear_gas_link)
+        self.regular_inputs.hide()
+        root.addWidget(self.regular_inputs)
         self.fine_control=QCheckBox('Fine sliders · toggle off/on to recenter');self.fine_control.setChecked(True);root.addWidget(self.fine_control)
         tabs=QTabWidget();root.addWidget(tabs)
         def page(title):
@@ -141,6 +147,10 @@ class NativePaletteEditor(InstrumentDialog):
         palette_note=QLabel('Combinations: HOO, SHO, HSO, HOS, SOH, OSH, OHS. Foraxx uses dynamic PIP formulas and requires non-linear signals in [0,1]. Curves or gains above 1 trigger one common scale for all used channels, with no independent clipping. Negative values remain an explicit error.');palette_note.setWordWrap(True);f.addRow(palette_note)
         f=page('Synthetic / range')
         self.check(f,'synthetic','Generate artificial SII (replaces SII input)')
+        self.inherited_sii = QLabel('SII is supplied or synthesized in Multichannel Stretch. Local synthesis is inactive.')
+        self.inherited_sii.setWordWrap(True)
+        f.addRow(self.inherited_sii)
+        self.inherited_sii.hide()
         for k,label,low,high in [('sii_gain','SII gain',0,100),('sii_subtract','OIII subtraction',0,100),('sii_softness','Positive-part softness (0 = signed)',0,10)]:self.spin(f,k,label,low,high)
         n=QLabel('Artificial SII = gain × (Hα − subtraction × OIII). With softness > 0: positive part = (x + hypot(x, softness))/2. No clipping; negative values and values above 1 are retained.');n.setWordWrap(True);f.addRow(n)
         self.check(f,'normalize','Enable fixed normalization: (gas − offset) / scale')
@@ -194,8 +204,14 @@ class NativePaletteEditor(InstrumentDialog):
             control.setVisible(visible)
             label=self.matrix_form.labelForField(control)
             if label is not None:label.setVisible(visible)
+    def set_direct_gas_input(self, active):
+        self.direct_gas_input = active
+        self.controls['synthetic'].setVisible(not active)
+        self.controls['synthetic'].setEnabled(not active)
+        self.inherited_sii.setVisible(active)
+
     def palette_changed(self,name):
-        if name=='Foraxx SHO · synthetic SII' and not self.controls['synthetic'].isChecked():
+        if not self.direct_gas_input and name=='Foraxx SHO · synthetic SII' and not self.controls['synthetic'].isChecked():
             self.controls['synthetic'].setChecked(True)
         self.set_matrix_visible(self.controls['custom_matrix'].isChecked())
     def combo(self,f,k,label,items):
@@ -310,7 +326,7 @@ class NativePaletteEditor(InstrumentDialog):
             shown=getattr(self.owner,'displayed',None) or {}
             recipe=shown.get('snapshot',{})
             for module in recipe.get('graph_modules',recipe.get('modules',[])):
-                if module['kind']=='palette_native':used.update(ref[1] for ref in module['settings'].channel_snapshots)
+                if module['kind'] in ('palette_native','multichannel_stretch'):used.update(ref[1] for ref in module['settings'].channel_snapshots)
             for token in set(pipeline.channel_frames)-used:pipeline.channel_frames.pop(token,None)
     def disconnect_sources(self):
         for doc,slot in self.watched_documents.values():
@@ -370,8 +386,15 @@ class NativePaletteEditor(InstrumentDialog):
             elif isinstance(c,QLineEdit):d[k]=c.text()
             else:d[k]=c.value()
         if d.get('palette') in FORAXX:d['custom_matrix']=False
-        d.update(gas_hue=tuple(self.gas_hues),gas_saturation=tuple(self.gas_saturations),gas_curves=tuple(self.curves[:3]),rgb_curves=tuple(self.curves[3:]),sky_roi=self.sky_roi,response_profile=self.profiles.value(),channel_snapshots=self.channel_refs);return NativePaletteSettings(**d)
+        d.update(gas_from=self.gas_from,gas_hue=tuple(self.gas_hues),gas_saturation=tuple(self.gas_saturations),gas_curves=tuple(self.curves[:3]),rgb_curves=tuple(self.curves[3:]),sky_roi=self.sky_roi,response_profile=self.profiles.value(),channel_snapshots=self.channel_refs);return NativePaletteSettings(**d)
+    def clear_gas_link(self):
+        self.gas_from=''
+        self.regular_inputs.hide()
+        self.changed()
+
     def restore(self,s):
+        self.gas_from=s.gas_from
+        self.regular_inputs.setVisible(bool(self.gas_from))
         self.loading=True;self.disconnect_sources();self.channel_refs=s.channel_snapshots;self.source_dirty.clear();self.curves=list(s.gas_curves+s.rgb_curves)
         self.gas_hues=list(s.gas_hue);self.gas_saturations=list(s.gas_saturation)
         self.profiles.restore(s.response_profile)
@@ -394,6 +417,8 @@ class NativePaletteEditor(InstrumentDialog):
     def reset(self):self.restore(NativePaletteSettings());self.bypass.setChecked(False);self.owner.view.set_sky_roi(None);self.owner.schedule()
     def update_diagnostics(self,d):
         text='Native frame: '+str(d.get('native_shape','—'))+' · Palette RGB output range '+str(d.get('range','—'))+' · '+('Artificial SII' if d.get('synthetic_sii') else 'No synthetic SII')
+        if d.get('gas_from'):
+            text+=' · Using gases from Multichannel Stretch'
         if d.get('extraction_method')==spectral.METHOD:text+=' · Experimental ASI585 / L-eXtreme separation'
         if d.get('response_profile'):text+=' · '+d['response_profile']['reason']+' · response '+d['response_profile']['hash'][:10]
         for name,stats in d.get('gas_statistics',{}).items():

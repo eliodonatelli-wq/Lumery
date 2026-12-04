@@ -43,7 +43,7 @@ def save_project(pipeline,snapshot,path):
 def load_project(pipeline,path):
     path=Path(path);document=json.loads(path.read_text(encoding='utf-8'))
     restored={};info=document.get('channel_archive')
-    channel_tokens={ref[1] for m in document.get('modules',[]) if m['kind']=='palette_native' for ref in m['settings'].get('channel_snapshots',[])}
+    channel_tokens={ref[1] for m in document.get('modules',[]) if m['kind'] in ('palette_native','multichannel_stretch') for ref in m['settings'].get('channel_snapshots',[])}
     if channel_tokens:
         if not isinstance(info,dict) or info.get('version')!=1:raise ValueError('Channel archive missing; reassign channels')
         name=info.get('file')

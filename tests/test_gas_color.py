@@ -9,9 +9,9 @@ from lumerys_core.gas_color import adjust_color
 
 @pytest.fixture(scope='module')
 def baseline():
-    root=Path(__file__).parents[1];origin=json.loads((root/'PROVENANCE.json').read_text())['source']
+    root=Path(__file__).parents[1]
     name='lumerys_core._pre_gas_color_baseline'
-    spec=importlib.util.spec_from_file_location(name,Path(origin)/'source/lumerys_core/palette_native.py')
+    spec=importlib.util.spec_from_file_location(name,root/'tests/fixtures/rc2_palette_native.py')
     module=importlib.util.module_from_spec(spec);sys.modules[name]=module;spec.loader.exec_module(module)
     return module
 

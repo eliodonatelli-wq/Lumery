@@ -25,6 +25,9 @@ class FreezeSettings:
 def signature(pipeline,state,input_settings,integrated,modules):
     from .palette_native_inputs import signature as input_signature
     from .response_profiles import METHOD
+    from .multichannel_stretch import predecessor
+    providers = {module['id']: predecessor(modules, index) for index,module in enumerate(modules)
+                 if module['kind']=='palette_native' and not module['bypass']}
     def settings_record(module):
         value=asdict(module['settings'])
         if module['kind']=='masks':value.pop('strokes', None)
@@ -55,6 +58,9 @@ def signature(pipeline,state,input_settings,integrated,modules):
                 if step.get('blend_mode') == 'Normal':
                     step.pop('blend_mode')
         if module['kind']=='palette_native':
+            source=value.get('gas_from') or providers.get(module['id'])
+            if source:value['gas_from']=source
+            else:value.pop('gas_from',None)
             if not any(value.get('gas_hue',())):value.pop('gas_hue',None)
             if all(v==1 for v in value.get('gas_saturation',())):value.pop('gas_saturation',None)
             if value.get('sky_method') == 'offset' or not (value.get('protect') and value.get('sky_roi')):
@@ -80,7 +86,7 @@ def signature(pipeline,state,input_settings,integrated,modules):
         if m['kind'] == 'recombine_stars' and not m['bypass'] and m['settings'].path:
             from .star_recombine_inputs import external_signature
             external[m['id']] = external_signature(m['settings'].path)
-        if m['kind']=='palette_native' and not m['bypass'] and m['settings'].source=='fits_channels':
+        if m['kind'] in ('palette_native','multichannel_stretch') and not m['bypass'] and m['settings'].source=='fits_channels' and not (providers.get(m['id']) or getattr(m['settings'],'gas_from','')):
             try:external[m['id']]=input_signature(m['settings'],pipeline.channel_frames)
             except (OSError,ValueError):external[m['id']]='unavailable'
     if external:recipe['external_inputs']=external

@@ -7,6 +7,13 @@ from .nebula_processing import channels
 
 def gas_export_metadata(snapshot,name):
     if name in ('R','G','B'):return {}
+    from .multichannel_stretch import predecessor
+    modules=snapshot['modules']
+    for i,module in enumerate(modules):
+        if module['id']==snapshot.get('exports',{}).get('palette_source'):
+            if module['kind']=='multichannel_stretch' or (module['kind']=='palette_native'
+                    and (module['settings'].gas_from or predecessor(modules,i))):
+                return dict(GASSTAGE='multichannel_stretch',GASKERN='hybrid')
     selected=next((m for m in snapshot['modules'] if m['id']==snapshot.get('exports',{}).get('palette_source') and m['kind']=='palette_native'),None)
     if selected is None:return {}
     settings=selected['settings'];t=settings.gas_stretch
@@ -29,10 +36,16 @@ def auxiliary_images(pipeline,snapshot,payload):
     cfg=snapshot.get('exports',{});result={}
     if cfg.get('components'):
         modules=snapshot['modules'];index=next((i for i,m in enumerate(modules) if m['id']==cfg.get('palette_source')),None)
-        if index is None or modules[index]['kind'] not in ('palette','palette_native') or modules[index]['bypass']:raise ValueError('Select an active Palette module to export Hα, OIII and synthetic SII.')
+        if index is None or modules[index]['kind'] not in ('palette','palette_native','multichannel_stretch') or modules[index]['bypass']:raise ValueError('Select an active Palette module to export Hα, OIII and synthetic SII.')
         if payload.get('freeze_index') is not None and index<=payload['freeze_index']:raise ValueError('Gas channels before Freeze are not recomputed. Select a Palette after Freeze or bypass Freeze for channel export.')
         ingress=payload['base'] if index==0 else payload['stages'][modules[index-1]['id']]
-        if modules[index]['kind']=='palette_native':
+        from .multichannel_stretch import gas_names
+        bundle=payload.get('gas_outputs',{}).get(modules[index]['id'])
+        if bundle is not None:
+            result.update(zip(gas_names(bundle),bundle.planes))
+        elif modules[index]['kind']=='multichannel_stretch':
+            raise ValueError('The selected Multichannel Stretch has no exportable mono result. Remove RGB masking or render again.')
+        elif modules[index]['kind']=='palette_native':
             from .palette_native import acquire,stretch_gases
             from .palette_native_inputs import signature,load
             settings=modules[index]['settings'];gas=acquire(ingress,settings,load(settings,signature(settings,pipeline.channel_frames),pipeline.channel_frames))

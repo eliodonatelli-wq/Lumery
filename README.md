@@ -2,7 +2,13 @@
 
 Lumerys provides an interactive astrophotography workflow with a shared processing engine, a PyQt6 interface and adapters for Astro Suite Pro and Siril.
 
-## Download 0.11.0-rc2
+## Astro Suite Pro prerelease 0.11.0-rc7
+
+RC7 packages the tested DEV7 Luminance engine for Astro Suite Pro. The optional final luminance contrast affects the composed RGB. Direct Palette Studio input and mono exports use the prepared gas planes.
+
+Build from this checkout with `python3 tools/build_rc7.py releases/rc7`. Extract the `lumerys_rc7` folder from `Lumerys_0.11.0-rc7_AstroSuite.zip` into the Astro Suite user scripts folder, reload scripts, and select **Environments → Lumerys RC7**. This candidate targets Astro Suite Pro only.
+
+## Previous release 0.11.0-rc2
 
 Choose the package for your application. Both packages contain the same shared engine and interface.
 

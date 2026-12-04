@@ -32,6 +32,7 @@ from .star_recombine_inputs import external_signature as stellar_file_signature,
 from .star_node import COMPATIBLE_VERSIONS as STAR_VERSIONS, StarSettings, VERSION as STAR_VERSION, valid_pair
 from .freeze import FreezeSettings,VERSION as FREEZE_VERSION,frame_view,signature as freeze_signature
 from .palette_native import NativePaletteSettings, render as native_palette_render, VERSION as NATIVE_PALETTE_VERSION, COMPATIBLE_VERSIONS as NATIVE_PALETTE_COMPATIBLE_VERSIONS
+from . import multichannel_stretch as multichannel
 from .palette_native_inputs import signature as native_input_signature, load as native_load_inputs
 from . import spectral_extraction as spectral
 from . import response_profiles as response_profiles
@@ -49,7 +50,7 @@ from lumerys_shared_masks.universal_mask import blend as blend_universal, resolv
 
 from .syqon import SyqonSettings, VERSION as SYQON_VERSION, valid_result
 
-MODULE_NAMES={"background_neutralization":"Background Neutralization","syqon":"SyQon","hdr_fusion":"HDR Fusion","masks":"Masks","recombine_stars":"Recombine Stars","separate_stars":"Separate Stars","stretch":"Stretch","statistical":"Statistical Stretch","clahe":"CLAHE","palette_native":"Palette Studio","freeze":"Freeze","curves":"Curves","ghs":"Adaptive GHS","eq":"Spatial Equalizer","compressor":"Multiband Compressor","parametric":"Astro Parametric Equalizer","filament":"Nebula Filament Enhancer","palette":"Nebula Palette","colors":"Nebula Colors & Tone"}
+MODULE_NAMES={"multichannel_stretch":"Multichannel Stretch","background_neutralization":"Background Neutralization","syqon":"SyQon","hdr_fusion":"HDR Fusion","masks":"Masks","recombine_stars":"Recombine Stars","separate_stars":"Separate Stars","stretch":"Stretch","statistical":"Statistical Stretch","clahe":"CLAHE","palette_native":"Palette Studio","freeze":"Freeze","curves":"Curves","ghs":"Adaptive GHS","eq":"Spatial Equalizer","compressor":"Multiband Compressor","parametric":"Astro Parametric Equalizer","filament":"Nebula Filament Enhancer","palette":"Nebula Palette","colors":"Nebula Colors & Tone"}
 
 class Cancelled(Exception):
     pass
@@ -69,6 +70,7 @@ class Pipeline:
         self.cache = {}
         self.compressor_references={}
         self.native_palette_cache=OrderedDict()
+        self.multichannel_cache=OrderedDict()
         self.clahe_cache=OrderedDict()
         self.statistical_cache=OrderedDict()
         self.hdr_fusion_cache=OrderedDict()
@@ -172,7 +174,16 @@ class Pipeline:
         if module['bypass']:
             return ()
         settings = module['settings']
+        if module['kind'] == 'multichannel_stretch':
+            signatures = native_input_signature(settings, self.channel_frames)
+            document_ids = {f'snapshot:{ref[1]}':ref[2] for ref in settings.channel_snapshots}
+            sources = [document_ids.get(path, path) for _,path,_ in signatures]
+            if len(set(sources)) != len(sources):
+                raise ValueError('Select a different registered source for each gas.')
+            return signatures
         if module['kind'] == 'palette_native':
+            if settings.gas_from or multichannel.predecessor(upstream,len(upstream)):
+                return ()
             return native_input_signature(settings, self.channel_frames)
         if module['kind'] == 'recombine_stars':
             if settings.document_title:
@@ -206,6 +217,7 @@ class Pipeline:
         use_input = integrated_ghs and state == 'linear'
         checkpoint=next((i for i in range(len(modules)-1,-1,-1) if modules[i]['kind']=='freeze' and not modules[i]['bypass'] and modules[i]['settings'].token),None)
         notes=[];diagnostics={}; geometries={}; offsets={}
+        handoff=None;gas_outputs={}
         native_shape=self.source.shape
         offset=(0,0)
         if checkpoint is None:
@@ -259,7 +271,16 @@ class Pipeline:
             masked = binding is not None and not module['bypass'] and not automatically_skipped
             native_proxy = masked and divisor != 1
             ingress_shape=native_shape
+            incoming=handoff if module['kind']=='palette_native' and not module['bypass'] else None
+            if module['kind']=='palette_native' and not module['bypass']:
+                expected=module['settings'].gas_from
+                if expected and (incoming is None or incoming.producer!=expected):
+                    raise ValueError('Saved Palette Studio gas source is unavailable. Reconnect its Multichannel Stretch node directly or choose regular inputs.')
+                if incoming is not None and masked:
+                    raise ValueError('A universal mask cannot blend Palette Studio when using direct gas handoff in this DEV.')
             external_signature=self._external_input_signature(module,modules[:index])
+            if module['kind']=='palette_native' and incoming is None and not module['bypass']:
+                external_signature=native_input_signature(module['settings'],self.channel_frames)
             key_settings = replace(module['settings'], apply_next=False, intensity=1.0) if module['kind']=='masks' else module['settings']
             key=(previous_key,module['id'],module['kind'],key_settings,module['bypass'],module.get('force',False),module.get('auto_reference',True),external_signature)
             if module['kind']=='stretch' and 'mask_preview' in module:
@@ -272,6 +293,7 @@ class Pipeline:
             result_cached=record is not None
             progress(f'{index+1}/{len(modules)} · '+MODULE_NAMES.get(module['kind'],module['kind'])+(' · cached result' if result_cached else ''))
             ingress=current
+            gas_bundle=None
             if record is None and native_proxy:
                 # The recursive native call already blends once. Reduce its R,
                 # never the independent I/P/M planes and never blend it again.
@@ -514,18 +536,44 @@ class Pipeline:
                         # The unmodified DCT engine accepts finite float linear and non-linear data.
                         scale=(native_shape[0]/current.shape[0],native_shape[1]/current.shape[1])
                         output,_=spatial.process(current,module['settings'],scale,engine)
-                    elif module['kind']=='palette_native':
-                        if module['settings'].extraction_method==response_profiles.METHOD and current_state!='linear' and qualify_response_profile(module['settings'].response_profile)['hbeta_separated']:
-                            raise ValueError('Hβ separation requires linear RGB ingress. Remove upstream stretching or use a two-component filter/current matrix.')
-                        module['settings'].require_foraxx_state(current_state)
+                    elif module['kind']=='multichannel_stretch':
+                        settings=module['settings']
                         prefix=self._native_prefix(modules[:index])
-                        native_key=(state,input_settings if integrated_ghs else None,integrated_ghs,prefix,module['settings'],external_signature)
+                        dependency=(state,input_settings if integrated_ghs else None,integrated_ghs,prefix)
+                        if settings.source=='fits_channels':
+                            dependency=None
+                        scope=(dependency,settings.source_key(),external_signature)
+                        cached=self.multichannel_cache.pop(module['id'],None)
+                        work=cached[1] if cached is not None and cached[0]==scope else {}
+                        native=current if divisor==1 else self.compute_serial(
+                            state,input_settings,integrated_ghs,modules[:index],1,cancel,progress)['output']
+                        try:
+                            rgb,gas_bundle,diagnostic=multichannel.render(native,settings,
+                                lambda:native_load_inputs(settings,external_signature,self.channel_frames),
+                                work,module['id'],offset,current_state,cancel)
+                        finally:
+                            self.multichannel_cache[module['id']]=(scope,work)
+                            while self.multichannel_cache and buffer_bytes(self.multichannel_cache)>self.cache_budget//2:
+                                self.multichannel_cache.popitem(last=False)
+                        output=reduce_image(rgb,divisor)
+                        next_state='nonlinear'
+                        note='Multichannel Stretch · native HOO/SHO and separate gases'
+                    elif module['kind']=='palette_native':
+                        gas_bundle=incoming
+                        if incoming is None and module['settings'].extraction_method==response_profiles.METHOD and current_state!='linear' and qualify_response_profile(module['settings'].response_profile)['hbeta_separated']:
+                            raise ValueError('Hβ separation requires linear RGB ingress. Remove upstream stretching or use a two-component filter/current matrix.')
+                        if incoming is None:module['settings'].require_foraxx_state(current_state)
+                        prefix=self._native_prefix(modules[:index])
+                        native_key=(state,input_settings if integrated_ghs else None,integrated_ghs,prefix,module['settings'],external_signature,incoming.producer if incoming is not None else None)
                         prepared=self.native_palette_cache.get(module['id'])
                         if prepared is None or prepared[0]!=native_key:
                             progress('Palette Studio · preparing native ingress')
-                            native=current if divisor==1 else self.compute_serial(state,input_settings,integrated_ghs,modules[:index],1,cancel,progress)['output']
-                            channels=native_load_inputs(module['settings'],external_signature,self.channel_frames)
-                            rgb,diagnostic=native_palette_render(native,module['settings'],channels,cancel)
+                            if incoming is None:
+                                native=current if divisor==1 else self.compute_serial(state,input_settings,integrated_ghs,modules[:index],1,cancel,progress)['output']
+                                channels=native_load_inputs(module['settings'],external_signature,self.channel_frames)
+                                rgb,diagnostic=native_palette_render(native,module['settings'],channels,cancel)
+                            else:
+                                rgb,diagnostic=native_palette_render(None,module['settings'],cancel=cancel,prepared=incoming)
                             rgb.setflags(write=False)
                             self.native_palette_cache[module['id']]=(native_key,rgb,diagnostic)
                             while len(self.native_palette_cache)>1 and buffer_bytes(self.native_palette_cache)>self.cache_budget:
@@ -533,9 +581,9 @@ class Pipeline:
                         else:_,rgb,diagnostic=prepared
                         output=reduce_image(rgb,divisor)
                         if module['settings'].source=='fits_channels':next_state='nonlinear' if module['settings'].fits_nonlinear else 'linear'
-                        if module['settings'].nonlinear():next_state='nonlinear'
+                        if incoming is not None or module['settings'].nonlinear():next_state='nonlinear'
                         diagnostic=dict(diagnostic,native_shape=list(rgb.shape),external_inputs=external_signature)
-                        note='Palette Studio · native render; reduced RGB preview. '+('Artificial SII.' if module['settings'].synthetic else 'RGB gas estimates.' if module['settings'].source=='rgb_estimate' else 'Registered FITS channels; alignment confirmed by user.')
+                        note='Palette Studio · gases from Multichannel Stretch' if incoming is not None else 'Palette Studio · native render; reduced RGB preview. '+('Artificial SII.' if module['settings'].synthetic else 'RGB gas estimates.' if module['settings'].source=='rgb_estimate' else 'Registered FITS channels; alignment confirmed by user.')
                     elif module['kind']=='palette':
                         if is_foraxx(module['settings'].values()['view_a']) and current_state!='nonlinear':
                             raise ValueError('Foraxx requires non-linear data: insert an active GHS node before Nebula Palette, or select a classic palette.')
@@ -608,6 +656,8 @@ class Pipeline:
                     diagnostic=dict(input_histograms=engine['histograms'],output_histograms=engine['histograms'] if output is current else input_histograms(output))
                 output.setflags(write=False)
                 record=dict(key=key,output=output,state=next_state,note=note,engine=engine,diagnostic=diagnostic)
+                if gas_bundle is not None:
+                    record['gas_bundle']=gas_bundle
             raw_record = record
             if module['kind'] == 'masks':
                 record = dict(record, diagnostic=dict(record.get('diagnostic',{}), mask_settings=module['settings']))
@@ -658,6 +708,11 @@ class Pipeline:
                                 last_valid=modules[index-1]['id'] if index else 'INPUT',
                                 native_shape=native_shape,geometries=geometries,offsets=offsets,offset=offset)
             current=record['output'];current_state=record['state'];stages[module['id']]=current;states[module['id']]=current_state
+            if not module['bypass']:
+                bundle=record.get('gas_bundle') if not masked else None
+                if bundle is not None:
+                    gas_outputs[module['id']]=bundle
+                handoff=bundle if module['kind']=='multichannel_stretch' else None
             if module['kind']=='separate_stars' and not module['bypass'] and module['settings'].crop_only:
                 crop = module['settings'].crop
                 if crop is not None:
@@ -674,7 +729,7 @@ class Pipeline:
             geometries[module['id']]=native_shape
             offsets[module['id']]=offset
             if record['note']:notes.append(record['note'])
-            if module['kind'] in ('stretch','statistical','parametric','filament','palette','palette_native','curves','recombine_stars','masks','background_neutralization'):
+            if module['kind'] in ('stretch','statistical','parametric','filament','palette','palette_native','multichannel_stretch','curves','recombine_stars','masks','background_neutralization'):
                 diagnostics[module['id']]=dict(record.get('diagnostic',{}),result_cached=result_cached)
                 if result_cached:diagnostics[module['id']]['elapsed']=0.
             if module['kind']=='compressor':
@@ -717,17 +772,33 @@ class Pipeline:
         if cancel.is_set():raise Cancelled()
         sky_display=any(m['kind']=='palette' and not m['bypass'] and (sky_active(m['settings']) or any(any(x!=y for x,y in c['points']) for c in m['settings'].values()['gas_curves']['channels'].values())) for m in modules[(checkpoint+1) if checkpoint is not None else 0:])
         if checkpoint is not None:sky_display=sky_display or modules[checkpoint]['settings'].direct_display
-        return dict(native_shape=native_shape, geometries=geometries, offsets=offsets, offset=offset, freeze_index=checkpoint,base=base,output=current,stages=stages,states=states,output_state=current_state,notes=notes,diagnostics=diagnostics,sky_direct_display=sky_display,
+        return dict(gas_outputs=gas_outputs if divisor==1 else {}, native_shape=native_shape, geometries=geometries, offsets=offsets, offset=offset, freeze_index=checkpoint,base=base,output=current,stages=stages,states=states,output_state=current_state,notes=notes,diagnostics=diagnostics,sky_direct_display=sky_display,
                     sky_proxy_preview=bool(sky_display and divisor!=1))
 
     def serial_project(self, snapshot, *, include_mask_pixels=True):
         from .stretch import settings_record as stretch_settings_record
+        sequential=snapshot['modules']
+        providers={}
+        for index,module in enumerate(sequential):
+            if module['kind']=='palette_native' and not module['bypass']:
+                source=multichannel.predecessor(sequential,index)
+                if source is not None:
+                    providers[module['id']]=source
         snapshot=dict(snapshot,modules=snapshot.get("graph_modules",snapshot["modules"]))
         data=dict(schema=2,application='AstroChain Prototype',source=dict(sha256=self.fingerprint),versions=dict(ghs='0.4.1',spatial='0.1.2'),input=dict(state_index=snapshot['state_index'],ghs=asdict(snapshot['ghs']),integrated=snapshot['integrated']),modules=[dict(id=m['id'],kind=m['kind'],settings=({'crop':m['settings'].crop,'crop_only':m['settings'].crop_only, 'engine':m['settings'].engine} if m['kind']=='separate_stars' else stretch_settings_record(m['settings'], include_mask_pixels=include_mask_pixels) if m['kind']=='stretch' else m['settings'].to_project(include_mask_pixels) if m['kind']=='masks' else asdict(m['settings'])),bypass=m['bypass'],force=m.get('force',False),position=m.get('position')) for m in snapshot['modules']],preview_divisor=snapshot['divisor'],output=dict(format=snapshot['format'],path=snapshot['path']))
         if any(m['kind'] == 'background_neutralization' for m in snapshot['modules']):
             data['versions']['background_neutralization'] = BACKGROUND_VERSION
         if any(m['kind']=='masks' for m in snapshot['modules']):data['versions']['masks']=MASKS_VERSION
         if any(m['kind']=='palette_native' for m in snapshot['modules']):data['versions']['palette_native']=NATIVE_PALETTE_VERSION
+        if any(m['kind']=='multichannel_stretch' for m in snapshot['modules']):
+            data['versions']['multichannel_stretch']=multichannel.VERSION
+        for record in data['modules']:
+            if record['kind']=='palette_native':
+                source=record['settings'].get('gas_from') or providers.get(record['id'])
+                if source:
+                    record['settings']['gas_from']=source
+                else:
+                    record['settings'].pop('gas_from',None)
         if any((m['settings'].extraction_method if m['kind']=='palette_native' else m['settings'].values()['extraction_method'] if m['kind']=='palette' else 'matrix')==spectral.METHOD for m in snapshot['modules']):data['versions']['spectral_extraction']=spectral.VERSION
         if any((m['settings'].extraction_method if m['kind']=='palette_native' else m['settings'].values()['extraction_method'] if m['kind']=='palette' else 'matrix')==response_profiles.METHOD for m in snapshot['modules']):data['versions']['response_profiles']=response_profiles.VERSION
         for module in data['modules']:
@@ -758,7 +829,8 @@ class Pipeline:
         if any(m['kind']=='compressor' for m in snapshot['modules']):data['versions']['compressor']='0.2.2'
         for source,target in zip(snapshot['modules'],data['modules']):
             if source['kind']=='compressor':target.update(auto_reference=source.get('auto_reference',True),spectrum=source.get('spectrum',False))
-        native_inputs={m['id']:native_input_signature(m['settings'],self.channel_frames) for m in snapshot['modules'] if m['kind']=='palette_native' and m['settings'].source=='fits_channels'}
+        native_inputs={m['id']:native_input_signature(m['settings'],self.channel_frames) for m in snapshot['modules'] if m['kind'] in ('palette_native','multichannel_stretch') and m['settings'].source=='fits_channels'
+                       and m['id'] not in providers and not getattr(m['settings'],'gas_from','')}
         if native_inputs:data['native_palette_inputs']=native_inputs
         data['wiring_version']=2
         data['connections']=snapshot.get('connections',[])
@@ -775,6 +847,7 @@ class Pipeline:
         if data['source']['sha256']!=self.fingerprint:raise ValueError('Select the same original image as the project.')
         supported=dict(background_neutralization=BACKGROUND_VERSION,syqon=SYQON_VERSION,hdr_fusion=HDR_FUSION_VERSION,masks=MASKS_VERSION,recombine_stars=RECOMBINE_VERSION,separate_stars=STAR_VERSION,stretch=STRETCH_VERSION,statistical=STATISTICAL_VERSION,clahe=CLAHE_VERSION,palette_native=NATIVE_PALETTE_VERSION,freeze=FREEZE_VERSION,curves=CURVES_VERSION,ghs='0.4.1',spatial='0.1.2',compressor='0.2.2',parametric='0.2.2',filament='0.6.0-trial-b6',palette='9.7-nebula-0.6.8',colors='12.4',foraxx=FORAXX_VERSION,sky=SKY_VERSION)
         def version_supported(kind,version):
+            if kind=='multichannel_stretch':return version==multichannel.VERSION
             if kind == 'background_neutralization':return version in ('0.1.0', BACKGROUND_VERSION)
             if kind=='masks':return version in MASKS_COMPATIBLE_VERSIONS
             if kind=='response_profiles':return version==response_profiles.VERSION
@@ -794,6 +867,7 @@ class Pipeline:
                 if p.get('protect') and p.get('sky_roi'):
                     p.setdefault('sky_method', 'offset')
                 return NativePaletteSettings(**p)
+            if kind=='multichannel_stretch':return multichannel.Settings(**p)
             if kind=='recombine_stars':return RecombineSettings(**p)
             if kind=='syqon':return SyqonSettings(**dict(p,token=''))
             if kind=='separate_stars':return StarSettings(crop=p.get('crop'),crop_only=p.get('crop_only',False),engine=p.get('engine','starnet'))
@@ -830,6 +904,8 @@ class Pipeline:
         for m in data['modules']:
             if not isinstance(m['id'],str) or not m['id'] or m['id'] in ids:raise ValueError('Invalid instance identifier')
             if type(m['bypass']) is not bool or type(m.get('force',False)) is not bool:raise ValueError('Invalid module state')
+            if m['kind']=='multichannel_stretch' and data['versions'].get('multichannel_stretch')!=multichannel.VERSION:
+                raise ValueError('Incompatible Multichannel Stretch version')
             if m['kind']=='masks' and data['versions'].get('masks') not in MASKS_COMPATIBLE_VERSIONS:raise ValueError('Incompatible Masks version')
             if m['kind']=='compressor' and (data['versions'].get('compressor')!='0.2.2' or type(m.get('auto_reference',True)) is not bool or type(m.get('spectrum',False)) is not bool):raise ValueError('Invalid compressor or missing version')
             if m['kind']=='palette_native' and data['versions'].get('palette_native') not in NATIVE_PALETTE_COMPATIBLE_VERSIONS:raise ValueError('Incompatible Palette Studio version')
@@ -853,7 +929,7 @@ class Pipeline:
             if ((node['settings'].extraction_method if m['kind']=='palette_native' else node['settings'].values()['extraction_method'] if m['kind']=='palette' else 'matrix')==response_profiles.METHOD and data['versions'].get('response_profiles')!=response_profiles.VERSION):raise ValueError('Incompatible response profile engine version')
             if m['kind']=='palette' and sky_active(node['settings']) and data['versions'].get('sky')!=SKY_VERSION:raise ValueError('Incompatible sky neutralization version')
             if m['kind']=='palette' and is_foraxx(node['settings'].values()['view_a']) and data['versions'].get('foraxx')!=FORAXX_VERSION:raise ValueError('Incompatible Foraxx version')
-            if m['kind']=='palette_native' and node['settings'].source=='fits_channels':
+            if m['kind'] in ('palette_native','multichannel_stretch') and node['settings'].source=='fits_channels' and not getattr(node['settings'],'gas_from',''):
                 expected=data.get('native_palette_inputs',{}).get(m['id'])
                 if expected is None or tuple(map(tuple,expected))!=native_input_signature(node['settings'],self.channel_frames):raise ValueError('Palette Studio channel inputs changed or are missing; restore the files or reassign the channels')
             pos=m.get('position')
@@ -862,7 +938,7 @@ class Pipeline:
         if data['output']['format'] not in ('Host document','Documento AstroSuite','FITS float32','FITS float64') or not isinstance(data['output']['path'],str):raise ValueError('Invalid OUTPUT')
         exports=data['output'].get('exports',dict(components=False,rgb=False,palette_source=None))
         if not isinstance(exports,dict) or set(exports)!={'components','rgb','palette_source'} or type(exports['components']) is not bool or type(exports['rgb']) is not bool or (exports['palette_source'] is not None and not isinstance(exports['palette_source'],str)):raise ValueError('Invalid OUTPUT exports')
-        if exports['components'] and not any(m['id']==exports['palette_source'] and m['kind'] in ('palette','palette_native') and not m['bypass'] for m in modules):raise ValueError('Palette node unavailable for channel export')
+        if exports['components'] and not any(m['id']==exports['palette_source'] and m['kind'] in multichannel.EXPORT_KINDS and not m['bypass'] for m in modules):raise ValueError('Palette node unavailable for channel export')
         chain=['input']+[m['id'] for m in modules]+['output'];expected=list(zip(chain,chain[1:]))
         if data.get('wiring_version',1) not in (1,2):raise ValueError('Unsupported wiring version')
         connections=data.get('connections',expected) if data.get('wiring_version',1)==2 else data.get('connections') or expected

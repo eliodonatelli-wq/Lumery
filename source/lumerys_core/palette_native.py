@@ -68,7 +68,9 @@ class NativePaletteSettings:
     channel_snapshots:tuple=()
     alignment_confirmed:bool=False
     fits_nonlinear:bool=False
+    gas_from:str=''
     def __post_init__(self):
+        if not isinstance(self.gas_from,str):raise ValueError('Invalid multichannel source reference')
         spectral.validate_method(self.extraction_method,self.extraction_setup_confirmed)
         object.__setattr__(self,'response_profile',profiles.validate_snapshot(self.response_profile))
         if self.palette not in PALETTES or self.source not in ('rgb_estimate','fits_channels'):raise ValueError('Invalid palette or signal source')
@@ -252,28 +254,43 @@ def neutralize_sky(rgb, roi, strength):
     return rgb + strength * (corrected - rgb), diagnostics
 
 
-def render(image,s,channels=None,cancel=None):
+def render(image,s,channels=None,cancel=None,*,prepared=None):
     """Render a native ingress. Caller reduces the completed RGB for previews.
 
     A manually selected rectangle supplies the RGB sky reference. The method
     and strength are explicit so saved recipes can reproduce their output.
     """
     if cancel is not None and cancel.is_set():raise InterruptedError('Cancelled')
-    if s.source=='fits_channels':s.require_foraxx_state('linear')
     gas_statistics={}
-    gas=stretch_gases(acquire(image,s,channels,cancel),s,cancel,gas_statistics)
-    mask=np.zeros(gas.shape[:2],dtype=np.float64)
-    curved=np.stack([evaluate(gas[...,i],c) for i,c in enumerate(s.gas_curves)],-1)*np.asarray(s.gains)
+    if prepared is None:
+        if s.source=='fits_channels':s.require_foraxx_state('linear')
+        gas=stretch_gases(acquire(image,s,channels,cancel),s,cancel,gas_statistics)
+        planes=tuple(gas[...,i] for i in range(3))
+    else:
+        if s.custom_matrix or s.palette not in ('HOO', 'SHO', *FORAXX):
+            raise ValueError('Direct multichannel input supports standard HOO/SHO and Foraxx without a custom matrix.')
+        if s.palette in ('SHO', 'Foraxx SHO · synthetic SII') and (
+                len(prepared.planes) != 3 or prepared.sii_origin not in ('supplied', 'synthetic')):
+            raise ValueError('SHO requires SII from Multichannel Stretch. Supply SII or enable SII synthesis in that node.')
+        planes=prepared.planes
+        if len(planes)==2:
+            planes=(*planes,np.zeros_like(planes[0]))
+    mask=np.zeros(planes[0].shape,dtype=np.float64)
+    curved=np.stack([evaluate(plane,c) for plane,c in zip(planes,s.gas_curves)],-1)*np.asarray(s.gains)
     diagnostic={'extraction_method':s.extraction_method,'gas_stretch':s.gas_stretch,'gas_stretch_stage':'post_synthesis_pre_gas_curves'}
     diagnostic.update(gas_stretch_methods=s.gas_stretch_methods,gas_statistics=gas_statistics)
-    if s.extraction_method==profiles.METHOD:diagnostic['response_profile']=profile_separation.qualify(s.response_profile)
+    if prepared is not None:
+        diagnostic.update(gas_from=prepared.producer,gas_stretch_stage='multichannel_stretch',
+                          extraction_method='inherited',gas_stretch_methods=('inherited',)*3)
+    if prepared is None and s.extraction_method==profiles.METHOD:diagnostic['response_profile']=profile_separation.qualify(s.response_profile)
+    synthetic_sii = s.synthetic if prepared is None else prepared.sii_origin == 'synthetic'
     if s.palette in FORAXX:
         h,o=curved[...,0],curved[...,1]
         if s.palette=='Foraxx HOO':
             required=np.stack((h,o),-1)
             required,common_scale,channel_ranges=_foraxx_common_scale(required,('Hα','OIII'))
             h,o=required[...,0],required[...,1]
-        elif s.synthetic:
+        elif synthetic_sii:
             sulfur=curved[...,2]
             required=np.stack((h,o,sulfur),-1)
             required,common_scale,channel_ranges=_foraxx_common_scale(required,('Hα','OIII','SII sintetico'))
@@ -314,4 +331,4 @@ def render(image,s,channels=None,cancel=None):
         diagnostic.update(sky)
     if not np.isfinite(rgb).all():raise ValueError('Palette result exceeds finite numeric range')
     if cancel is not None and cancel.is_set():raise InterruptedError('Cancelled')
-    return rgb,dict(mask=mask,synthetic_sii=s.synthetic,source=s.source,range=[float(rgb.min()),float(rgb.max())],**diagnostic)
+    return rgb,dict(mask=mask,synthetic_sii=synthetic_sii,source=s.source,range=[float(rgb.min()),float(rgb.max())],**diagnostic)

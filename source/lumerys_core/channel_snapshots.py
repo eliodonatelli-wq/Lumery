@@ -55,4 +55,4 @@ def references(frames):
     return tuple((key.rsplit('_',1)[1],key,frame['uid'],frame['title']) for key,frame in frames.items())
 
 def required(snapshot):
-    return {ref[1] for m in snapshot.get('graph_modules',snapshot['modules']) if m['kind']=='palette_native' for ref in m['settings'].channel_snapshots}
+    return {ref[1] for m in snapshot.get('graph_modules',snapshot['modules']) if m['kind'] in ('palette_native','multichannel_stretch') for ref in m['settings'].channel_snapshots}

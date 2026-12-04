@@ -592,6 +592,9 @@ class ChainDialog(InstrumentDialog):
         elif node.kind=='recombine_stars':
             from .star_recombine_editor import RecombineEditor
             self.editors[node.key]=RecombineEditor(self,node.key)
+        elif node.kind=='multichannel_stretch':
+            from .multichannel_editor import MultichannelEditor
+            self.editors[node.key]=MultichannelEditor(self,node.key,'Multichannel Stretch · '+str(node.serial))
         elif node.kind=='stretch':
             from .stretch_editor import StretchEditor
             self.editors[node.key]=StretchEditor(self,node.key,'Stretch · '+str(node.serial),Editor)
@@ -714,7 +717,7 @@ class ChainDialog(InstrumentDialog):
         index=self.point.findData(selected);self.point.setCurrentIndex(max(0,index));self.point.blockSignals(False)
         source=self.palette_source.currentData();self.palette_source.clear()
         for node in active_nodes:
-            if node.kind in ('palette','palette_native'):self.palette_source.addItem(MODULE_NAMES[node.kind]+' · '+str(node.serial),node.key)
+            if node.kind in ('palette','palette_native','multichannel_stretch'):self.palette_source.addItem(MODULE_NAMES[node.kind]+' · '+str(node.serial),node.key)
         self.palette_source.setCurrentIndex(max(0,self.palette_source.findData(source)));self.schedule()
     def snapshot(self,require_output=True,mask_pixels=False):
         from .wiring import ordered_ids
@@ -740,6 +743,23 @@ class ChainDialog(InstrumentDialog):
                 editor=self.editors.get(node.key)
                 if editor:node.set_compatibility('either' if node.kind in ('ghs','statistical') and editor.force.isChecked() else 'linear' if node.kind in ('ghs','statistical','hdr_fusion') else 'either','unknown')
             return
+        from .multichannel_stretch import predecessor
+        path = [dict(id=n.key, kind=n.kind, bypass=self.editors[n.key].bypass.isChecked(),
+                     settings=self.editors[n.key].settings() if n.kind == 'masks' else None)
+                for n in nodes if n.key in self.editors]
+        try:
+            masked = resolve_bindings(path)
+        except UnsupportedUniversalMask:
+            masked = {m['id'] for m in path}
+        direct = set()
+        for index, module in enumerate(path):
+            if module['kind'] == 'palette_native' and not module['bypass']:
+                producer = predecessor(path, index)
+                if producer and producer not in masked:
+                    direct.add(module['id'])
+        for key, editor in self.editors.items():
+            if editor.kind == 'palette_native':
+                editor.set_direct_gas_input(key in direct)
         for node in nodes:
             editor=self.editors.get(node.key)
             if editor is None:continue
@@ -750,12 +770,13 @@ class ChainDialog(InstrumentDialog):
             status='bypass' if editor.bypass.isChecked() else 'unknown' if state=='unknown' else 'skipped' if requirement=='linear' and state=='nonlinear' else 'ok'
             if requirement=='nonlinear' and state=='linear' and not editor.bypass.isChecked():status='invalid'
             if node.kind=='palette_native' and not editor.bypass.isChecked():
-                status='invalid' if editor.settings().requires_nonlinear() and not editor.settings().input_is_nonlinear(state) else 'unknown' if state=='unknown' and editor.settings().source!='fits_channels' else 'ok'
+                status='ok' if node.key in direct else 'invalid' if editor.settings().requires_nonlinear() and not editor.settings().input_is_nonlinear(state) else 'unknown' if state=='unknown' and editor.settings().source!='fits_channels' else 'ok'
             node.set_compatibility(requirement,status)
             if node.kind=='freeze' and status=='ok' and editor.settings().token:state=editor.settings().state
             if node.kind=='palette_native' and status=='ok':
                 if editor.settings().source=='fits_channels':state='nonlinear' if editor.settings().fits_nonlinear else 'linear'
                 if editor.settings().nonlinear():state='nonlinear'
+            if node.kind=='multichannel_stretch' and status=='ok':state='nonlinear'
             if node.kind=='curves' and status=='ok' and not editor.settings().identity():state='nonlinear'
             if node.kind=='stretch' and status=='ok':
                 from .stretch import changes_state
@@ -887,7 +908,7 @@ class ChainDialog(InstrumentDialog):
                 editor=self.editors.get(key)
                 if editor is not None and editor.kind == 'masks':
                     editor.accept_diagnostic(diagnostic, payload.get('snapshot',{}).get('revision'))
-                if editor is not None and editor.kind in ('stretch','statistical','compressor','parametric','filament','palette','palette_native','curves','freeze','recombine_stars','background_neutralization'):editor.update_diagnostics(diagnostic)
+                if editor is not None and editor.kind in ('stretch','statistical','compressor','parametric','filament','palette','palette_native','curves','freeze','recombine_stars','background_neutralization','multichannel_stretch'):editor.update_diagnostics(diagnostic)
         if payload.get('display_only'):
             self.busy=False;self.render_button.setEnabled(True);self.export_button.setEnabled(True)
             if payload['epoch']==self.display_epoch and payload['revision']==self.revision:
@@ -1100,7 +1121,7 @@ class ChainDialog(InstrumentDialog):
             exports=snapshot.get('exports',{});self.export_components.setChecked(exports.get('components',False));self.export_rgb.setChecked(exports.get('rgb',False))
             self.palette_source.clear()
             for node in self.canvas.modules:
-                if node.kind in ('palette','palette_native'):self.palette_source.addItem(MODULE_NAMES[node.kind]+' · '+str(node.serial),node.key)
+                if node.kind in ('palette','palette_native','multichannel_stretch'):self.palette_source.addItem(MODULE_NAMES[node.kind]+' · '+str(node.serial),node.key)
             self.palette_source.setCurrentIndex(max(0,self.palette_source.findData(exports.get('palette_source'))))
             self.resolution.setCurrentIndex((1,2,4,8).index(snapshot['divisor']));self.format.setCurrentText(snapshot['format']);self.path.setText(snapshot['path'])
             for key,position in snapshot.get('endpoints',{}).items():
