@@ -1,4 +1,5 @@
 """Independent Multichannel Stretch inspector."""
+from lumerys_core.slider_ui import SliderReset, CompactNumber, PercentNumber
 from dataclasses import replace
 import math
 
@@ -10,6 +11,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QScrollArea, QSlider, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from .curve_scale import scale_selector, display_level
 from . import hybrid_stretch as engine
 
 COLORS = ('#ee776d', '#67d6d1', '#eab969')
@@ -44,13 +46,13 @@ def limit_transition(sky, sigma, p, name, decimals):
 class NumericSlider(QWidget):
     changed = pyqtSignal()
 
-    def __init__(self, lower, upper, step):
+    def __init__(self, lower, upper, step, default=0., *, percent=False):
         super().__init__()
         self.lo, self.hi = lower, upper
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, 100000)
-        self.number = QDoubleSpinBox()
-        self.number.setDecimals(9 if step < .001 else 3)
+        self.number = PercentNumber() if percent else CompactNumber()
+        if not percent: self.number.setDecimals(9 if step < .001 else 3)
         self.number.setRange(lower, upper)
         self.number.setSingleStep(step)
         self.number.setKeyboardTracking(False)
@@ -60,6 +62,7 @@ class NumericSlider(QWidget):
         layout.addWidget(self.number)
         self.slider.valueChanged.connect(self._from_slider)
         self.number.valueChanged.connect(self._from_number)
+        SliderReset(self.slider, lambda: self.number.setValue(default))
         self.value = lower
 
     def _from_slider(self, tick):
@@ -79,6 +82,7 @@ class NumericSlider(QWidget):
 
 
 class CurvePlot(QWidget):
+    logarithmic = False
     def __init__(self):
         super().__init__()
         self.lines = ()
@@ -91,7 +95,7 @@ class CurvePlot(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor('#181d25'))
+        p.fillRect(self.rect(), QColor('#101925'))
         left, top, right, bottom = 38, 29, self.width() - 13, self.height() - 29
         p.setPen(QColor('#aeb7c6'))
         p.drawText(12, 19, 'Stretch curves')
@@ -108,8 +112,8 @@ class CurvePlot(QWidget):
             p.drawText(left + 115 + index * 51, 19, name)
             path = QPainterPath()
             for i, y in enumerate(ys):
-                x = left + (right - left) * i / (len(ys) - 1)
-                v = bottom - (bottom - top) * float(y)
+                x = left + (right - left) * display_level(i / (len(ys) - 1), self.logarithmic)
+                v = bottom - (bottom - top) * display_level(float(y), self.logarithmic)
                 if i == 0:
                     path.moveTo(x, v)
                 else:
@@ -160,7 +164,7 @@ class MultichannelEditor(InstrumentDialog):
         self.synthesis = QCheckBox("Synthesize SII when missing")
         self.synthesis.toggled.connect(self.source_changed)
         source.addRow(self.synthesis)
-        self.contrast = NumericSlider(0., 1., .01)
+        self.contrast = NumericSlider(0., 1., .01, percent=True)
         self.contrast.setToolTip('Applies to the composed RGB and its export. Direct Palette Studio input and mono exports use the original gas planes. Requires a reliable sky estimate.')
         self.contrast.changed.connect(self.changed)
         source.addRow('Final luminance contrast (RGB)', self.contrast)
@@ -205,7 +209,8 @@ class MultichannelEditor(InstrumentDialog):
             form = QFormLayout(page)
             controls = []
             for position, (label, lo, hi, step) in enumerate(specs):
-                field = NumericSlider(lo, hi, step)
+                parameter = ("weak", "bright", "center", "width", "protection")[position]
+                field = NumericSlider(lo, hi, step, getattr(engine.INITIAL, parameter))
                 field.changed.connect(lambda i=index, j=position: self.manual(i, j))
                 form.addRow(label, field)
                 controls.append(field)
@@ -216,6 +221,7 @@ class MultichannelEditor(InstrumentDialog):
             self.gases.addTab(page, name)
         self.plot = CurvePlot()
         inner.addWidget(self.plot)
+        inner.addWidget(scale_selector(self.plot))
         root.addWidget(self.advanced)
         source_mode = 'fits_channels' if owner.pipeline.source.ndim==2 else 'rgb_estimate'
         self.restore(Settings(source=source_mode))

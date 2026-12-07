@@ -5,7 +5,18 @@ from PyQt6.QtGui import QPainter,QColor,QPen,QPainterPath
 from .vendor.ghs.curve_widget import OutputCurveEditor as OriginalOutputCurveEditor
 from .vendor.ghs.output_curve import evaluate
 
+from .curve_scale import display_level, signal_level
+
 class OutputCurveEditor(OriginalOutputCurveEditor):
+    logarithmic = False
+
+    def position(self, x, y):
+        return super().position(display_level(x, self.logarithmic), display_level(y, self.logarithmic))
+
+    def values(self, pos):
+        x, y = super().values(pos)
+        return signal_level(x, self.logarithmic), signal_level(y, self.logarithmic)
+
     def __init__(self,parent=None):
         super().__init__(parent)
         self.setToolTip('Click the curve to add a point. Drag to adjust. Right-click or Delete to remove a point.')

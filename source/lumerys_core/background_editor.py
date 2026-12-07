@@ -1,4 +1,5 @@
 """Controls for the independent Background Neutralization node."""
+from lumerys_core.slider_ui import paired_field, display_value
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QCheckBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
@@ -40,7 +41,7 @@ class BackgroundEditor(InstrumentDialog):
         self.strength = StretchSlider(Qt.Orientation.Horizontal)
         self.strength.setRange(0, 100)
         self.strength.setValue(100)
-        self.value = QLabel('100%')
+        self.value = paired_field(self.strength, 100, '%')
         controls = QHBoxLayout()
         controls.addWidget(self.strength, 1)
         controls.addWidget(self.value)
@@ -59,11 +60,10 @@ class BackgroundEditor(InstrumentDialog):
         previous = self.strength.blockSignals(True)
         self.strength.setValue(round(settings.strength * 100))
         self.strength.blockSignals(previous)
-        self.value.setText(f'{self.strength.value()}%')
+        display_value(self.value, self.strength.value())
         self.status.setText('Manual background selection' if self.sky_roi else 'Automatic background selection')
 
     def strength_changed(self, value):
-        self.value.setText(f'{value}%')
         self.owner.schedule()
 
     def find_background(self):

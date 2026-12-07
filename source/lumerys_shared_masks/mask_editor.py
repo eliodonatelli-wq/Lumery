@@ -2,6 +2,7 @@
 from PyQt6.QtCore import Qt, QTimer, QSignalBlocker, pyqtSignal
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QCheckBox,
                             QPushButton, QLabel, QSlider, QComboBox)
+from lumerys_core.slider_ui import paired_field
 from .automatic_mask import mask_settings
 from .manual_mask import MaskDocument, Geometry
 from .mask_preview import MaskPreview
@@ -109,8 +110,10 @@ class MaskEditor(QWidget):
         row = QHBoxLayout(); label = QLabel(); label.setMinimumWidth(190)
         slider = QSlider(Qt.Orientation.Horizontal); slider.setRange(minimum,maximum); slider.setValue(value)
         slider.setAccessibleName(title); slider.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        slider.valueChanged.connect(lambda v: label.setText(f'{title} {v}{unit}'))
-        label.setText(f'{title} {value}{unit}'); row.addWidget(label); row.addWidget(slider,1); layout.addLayout(row)
+        label.setText(title)
+        slider.number = paired_field(slider, value, unit)
+        row.addWidget(label); row.addWidget(slider, 1); row.addWidget(slider.number)
+        layout.addLayout(row)
         return slider
 
     def settings(self):
@@ -167,6 +170,11 @@ class MaskEditor(QWidget):
 
     def begin(self, x, y):
         if self.document and self.source_valid:
+            owner = getattr(self.parent(), 'owner', None)
+            toggle = getattr(owner, 'roi_button', None)
+            if toggle is not None and toggle.isChecked():
+                self.status.setText('Existing corrections are applied. Turn off Use ROI to paint.')
+                return
             self.document.begin_stroke(self.mode.currentData(),self.size.value(),self.softness.value()/100,self.level.value()/100)
             self.move(x,y)
 
@@ -190,6 +198,7 @@ class MaskEditor(QWidget):
     def update_mode_indicator(self):
         paint = self.mode.currentData() == 'paint'
         self.level.setEnabled(paint)
+        self.level.number.setEnabled(paint)
         self.level_swatch.setVisible(paint)
         self.active_mode.setText('Mode: '+self.mode.currentText()+(' · '+str(self.level.value())+'%' if paint else ''))
         gray = round(255*self.level.value()/100)

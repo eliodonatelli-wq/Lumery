@@ -1,4 +1,5 @@
 import math
+from lumerys_core.slider_ui import SliderReset
 from PyQt6.QtCore import Qt,pyqtSignal
 from PyQt6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QLabel,QSlider,QDoubleSpinBox,QComboBox,QCheckBox,QPushButton,QGroupBox,QAbstractSpinBox
 from .parameters import Band,TYPES
@@ -34,7 +35,8 @@ class Fader(QWidget):
         self.slider = PrecisionSlider(self); self.slider.setRange(0,24000); self.slider.setSingleStep(100); self.slider.setPageStep(500)
         self.slider.setStyleSheet(f'QSlider::groove:horizontal {{height:4px;background:#344156;}} QSlider::handle:horizontal {{background:{color};width:9px;margin:-5px 0;border-radius:3px;}}')
         self.number = QDoubleSpinBox(); self.number.setRange(lo,hi); self.number.setDecimals(decimals); self.number.setSingleStep(step); self.number.setSuffix(suffix)
-        self.number.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons); self.number.setFixedWidth(83)
+        self.number.setMinimumWidth(92)
+        SliderReset(self.slider, lambda: self.set_value(value))
         self._value = None
         layout.addWidget(self.slider,1); layout.addWidget(self.number)
         self.slider.valueChanged.connect(lambda n:self.set_value(self.decode(n)))

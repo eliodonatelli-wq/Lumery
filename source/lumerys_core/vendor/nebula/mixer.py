@@ -1,4 +1,5 @@
 from __future__ import annotations
+from lumerys_core.slider_ui import SliderReset
 SCRIPT_NAME = 'Universal Color Mixer & Tone (v12.4)'
 SCRIPT_GROUP = 'Color Processing'
 SCRIPT_DESCRIPTION = 'RGB color and tone adjustments with immutable preview and smooth color selections.'
@@ -449,6 +450,7 @@ class SliderRow(QHBoxLayout):
         self.slider = ColorSlider(color)
         self.slider.setRange(int(minimum * 10 ** decimals), int(maximum * 10 ** decimals))
         self.slider.setValue(int(value * 10 ** decimals))
+        SliderReset(self.slider, lambda: self.spin.setValue(value))
         self.slider.scale_factor = 10 ** decimals
         self.addWidget(self.slider, 1)
         self.spin.valueChanged.connect(self._from_spin)

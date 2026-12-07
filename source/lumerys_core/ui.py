@@ -1,3 +1,4 @@
+from lumerys_core.slider_ui import SliderReset
 from copy import deepcopy
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -7,7 +8,8 @@ import tempfile
 import threading
 import numpy as np
 from PyQt6.QtCore import QLocale, Qt, QObject, QRunnable, QThreadPool, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QPushButton, QComboBox, QCheckBox, QDoubleSpinBox, QFileDialog, QMessageBox, QSplitter, QWidget, QScrollArea, QLineEdit, QSlider, QTabWidget, QGroupBox)
+from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QPushButton, QComboBox, QCheckBox, QDoubleSpinBox, QFileDialog, QMessageBox, QSplitter, QWidget, QScrollArea, QLineEdit, QSlider, QTabWidget, QGroupBox, QProgressBar)
+from .curve_scale import scale_selector
 from .palette_native import NativePaletteSettings
 from .model import Pipeline, Cancelled, EqualizerSettings, ghs, identity_ghs, dynamics, MODULE_NAMES, ParametricSettings, parametric, FilamentSettings, PaletteSettings,ColorSettings
 from .vendor.ghs.ui import Control
@@ -42,8 +44,9 @@ class Events(QObject):
         log_report(getattr(self.parent(), 'host', None), report)
 
 class Job(QRunnable):
-    def __init__(self, pipeline, snapshot, events, cancel, render):
+    def __init__(self, pipeline, snapshot, events, cancel, render, rebuilt=None):
         super().__init__()
+        self.rebuilt = rebuilt
         self.pipeline, self.s, self.events, self.cancel, self.render = pipeline, snapshot, events, cancel, render
     def run(self):
         result = dict(snapshot=self.s, render=self.render)
@@ -67,7 +70,7 @@ class Job(QRunnable):
                 if self.s['stretch_mode'] == 'mask':
                     modules[-1]['mask_preview'] = count - 1
             native_composite = any(m['kind'] == 'recombine_stars' for m in modules)
-            payload = self.pipeline.compute_serial(self.s['state'], self.s['ghs'], self.s['integrated'], modules, 1 if self.render or self.s.get('stretch_view') or native_composite else self.s['divisor'], self.cancel, self.events.progress.emit,allow_partial=not self.render and not analysis_only)
+            payload = self.rebuilt if self.rebuilt is not None else self.pipeline.compute_serial(self.s['state'], self.s['ghs'], self.s['integrated'], modules, 1 if self.render or self.s.get('stretch_view') or native_composite else self.s['divisor'], self.cancel, self.events.progress.emit,allow_partial=not self.render and not analysis_only)
             # Auxiliary masks stay available even when the main preview points
             # to INPUT/another stage or a Freeze skips their photographic path.
             if not analysis_only:
@@ -124,7 +127,7 @@ class Job(QRunnable):
                     if self.s['divisor'] != 1:
                         from .model import reduce_image
                         raw = reduce_image(raw, self.s['divisor'])
-                if native_composite and not self.s.get('stretch_view') and self.s['divisor'] != 1:
+                if (native_composite or self.rebuilt is not None) and not self.s.get('stretch_view') and self.s['divisor'] != 1:
                     from .model import reduce_image
                     raw = reduce_image(raw, self.s['divisor'])
                 mapped,applied=self.pipeline.visualize(raw,state,self.s.get('display_auto',True) and not payload.get('sky_direct_display',False))
@@ -197,10 +200,14 @@ class Editor(InstrumentDialog):
                 self.force.hide()
             self.channels=QComboBox();self.channels.addItems(['Linked','Unlinked']);form.addRow('RGB',self.channels);self.channels.currentIndexChanged.connect(owner.schedule)
             for name,label in dict(strength='GHS strength',symmetry='Symmetry',highlights='Highlight protection',black='Soft black point',faint='Faint contrast',asinh='Asinh blend',color='Preserve color',background='Background protection').items():
-                control=Control(name,getattr(settings,name),english=embedded);control.changed.connect(owner.schedule);self.controls[name]=control;form.addRow(label,control)
+                control=Control(name,getattr(settings,name),english=embedded);control.changed.connect(owner.schedule);self.controls[name]=control;
+                default = dict(strength=0, symmetry=0, highlights=0, black=0, faint=1, asinh=0, color=1, background=0)[name]
+                SliderReset(control.slider, lambda c=control, v=default: c.spin.setValue(v))
+                form.addRow(label,control)
                 if control.fine_button is not None:
                     control.fine_button.setToolTip('On: fine slider range around the current value. Off: full range. The numeric field always accepts the full range and recenters the slider when needed. Toggle Fine off and on to recenter manually.')
-            self.curve=OutputCurveEditor();self.curve.setMinimumHeight(140);self.curve.setMaximumHeight(155);form.addRow(self.curve);self.curve.changed.connect(owner.schedule)
+            from .curve_graph import CurveGraph
+            self.curve=CurveGraph();self.curve.references=[self.curve.points];self.curve.caption="Input · after stretching";self.curve.setMinimumHeight(140);self.curve.setMaximumHeight(155);form.addRow(self.curve);form.addRow(scale_selector(self.curve));self.curve.changed.connect(owner.schedule)
             tools=QHBoxLayout()
             for label,fn in [('Auto',self.auto),('Reset',lambda:self.restore(ghs.Settings(strength=0,symmetry=0,highlights=0,black=0,faint=1,asinh=0,color=1,background=0))),('Reset curve',self.curve.reset)]:
                 if embedded and label=='Auto':continue
@@ -211,6 +218,7 @@ class Editor(InstrumentDialog):
             self.gains=[]
             for scale in (4,8,16,32,64,128,256,512):
                 spin=self.spin(-12,12,0,.1);slider=QSlider(Qt.Orientation.Horizontal);slider.setRange(-120,120)
+                SliderReset(slider, lambda box=spin: box.setValue(0))
                 slider.valueChanged.connect(lambda value,box=spin:box.setValue(value/10));spin.valueChanged.connect(lambda value,fader=slider:fader.setValue(round(value*10)))
                 row=QHBoxLayout();row.addWidget(slider);row.addWidget(spin);form.addRow(f'{scale} px · dB',row);self.gains.append(spin)
             self.master=self.spin(-12,12,0,.1);form.addRow('Master · dB',self.master)
@@ -314,6 +322,25 @@ class ChainDialog(InstrumentDialog):
         for widget in (QLabel('Resolution'),self.resolution,self.point,self.clipping):bar.addWidget(widget)
         bar.addStretch(1)
         image_tools=QHBoxLayout();footer_layout.addLayout(image_tools);image_tools.addWidget(self.cancel_button)
+        self.recalculate_button=QPushButton("Recalculate entire chain")
+        self.recalculate_button.clicked.connect(self.recalculate_chain)
+        image_tools.addWidget(self.recalculate_button)
+        self.roi_button=QPushButton("Use ROI")
+        self.roi_button.setCheckable(True)
+        self.roi_button.toggled.connect(self.select_roi)
+        image_tools.addWidget(self.roi_button)
+        self.roi_box=self.roi_pipeline=None
+        self.roi_label=QLabel()
+        image_tools.addWidget(self.roi_label)
+        from PyQt6.QtGui import QPen, QColor
+        pen=QPen(QColor('#ffd46a'),2,Qt.PenStyle.DashLine)
+        pen.setCosmetic(True)
+        self.roi_outline=self.view.scene().addRect(0,0,0,0,pen)
+        self.roi_outline.setZValue(9)
+        self.roi_outline.hide()
+        self.roi_overlay=self.view.scene().addPixmap(self.view.item.pixmap())
+        self.roi_overlay.setZValue(8)
+        self.roi_overlay.hide()
         self.display_auto=QCheckBox('Auto GHS · preview only');self.display_auto.setChecked(True);self.display_auto.toggled.connect(self.request_display);image_tools.addWidget(self.display_auto);image_tools.addStretch(1)
         for title,fn in [('Fit',self.view.fit),('1:1',self.view.native)]:
             button=QPushButton(title);button.clicked.connect(fn);image_tools.addWidget(button)
@@ -325,6 +352,17 @@ class ChainDialog(InstrumentDialog):
         self.error_flash.setInterval(400)
         self.error_flash.timeout.connect(self.flash_error)
         self.error_ticks = 0
+        self.full_progress_panel=QWidget()
+        progress_layout=QHBoxLayout(self.full_progress_panel)
+        progress_layout.setContentsMargins(0,0,0,0)
+        self.full_progress_label=QLabel()
+        self.full_progress=QProgressBar()
+        self.full_progress.setTextVisible(False)
+        progress_layout.addWidget(self.full_progress_label)
+        progress_layout.addWidget(self.full_progress,1)
+        footer_layout.addWidget(self.full_progress_panel)
+        self.full_progress_panel.hide()
+        self.cold_preview_revision=None
         self.status=QLabel();self.status.setWordWrap(True);self.status.setStyleSheet('color:#9aaec8;font-size:11px;');footer_layout.addWidget(self.status)
         self.view.show_image(self.pipeline.source[::4,::4],self.pipeline.source.shape)
         keep_in_front(self.input_editor);keep_in_front(self.output_editor)
@@ -440,7 +478,137 @@ class ChainDialog(InstrumentDialog):
             self.view.set_sky_roi(None)
             target=self.point.findData(getattr(self,'sky_return_point','output'))
             if target>=0:self.point.setCurrentIndex(target)
+    def select_roi(self, enabled):
+        from .roi_preview import validate_path
+        if enabled:
+            self.clear_previous_progress()
+            try:
+                if self.busy or self.displayed is None or self.pending:
+                    raise ValueError('Wait for the current preview.')
+                if self.view.curve_pick_mode or self.view.sky_region_mode:
+                    raise ValueError('Finish the active sampling tool.')
+                validate_path(self.snapshot())
+                if tuple(self.displayed.get('view_shape',())[:2]) != self.pipeline.source.shape[:2]:
+                    raise ValueError('Select INPUT to draw on the original frame.')
+            except ValueError as exc:
+                self.roi_button.blockSignals(True)
+                self.roi_button.setChecked(False)
+                self.roi_button.blockSignals(False)
+                self.roi_label.setText('Full preview · '+str(exc))
+                return
+            self.roi_entry_revision=self.revision
+            self.roi_label.setText('Drag a rectangle on the image')
+            self.view.sky_region_mode=True
+            return
+        needs_full=self.roi_box is not None or self.revision!=self.roi_entry_revision
+        if not needs_full:
+            self.view.sky_region_mode=False
+            self.roi_label.clear()
+            self.view.fit()
+            return
+        self.clear_roi()
+        self.recalculate_chain()
+
+    def clear_roi(self):
+        self.timer.stop()
+        self.revision+=1
+        self.pending=False
+        if getattr(self,'roi_running',False):self.cancel_token.set()
+        self.view.sky_region_mode=False
+        self.roi_box=self.roi_pipeline=None
+        self.roi_overlay.hide()
+        self.roi_overlay.setPixmap(type(self.roi_overlay.pixmap())())
+        self.roi_outline.hide()
+        self.view.fit()
+        self.roi_label.clear()
+
+    def roi_fallback(self, reason):
+        self.roi_button.blockSignals(True)
+        self.roi_button.setChecked(False)
+        self.roi_button.blockSignals(False)
+        self.clear_roi()
+        self.roi_label.setText('Full preview · '+reason)
+        self.schedule()
+
+    def open_roi(self, rectangle):
+        from .roi_preview import bounds
+        try:
+            self.roi_box=bounds(self.pipeline.source.shape,rectangle)
+        except ValueError as exc:
+            self.roi_label.setText(str(exc))
+            return
+        x,y,end,bottom=self.roi_box
+        self.roi_pipeline=None
+        self.roi_overlay.hide()
+        self.roi_outline.setRect(x,y,end-x,bottom-y)
+        self.roi_outline.show()
+        self.view.fitInView(self.roi_outline.rect(),Qt.AspectRatioMode.KeepAspectRatio)
+        self.schedule()
+
+    def graph_backends(self,snapshot):
+        backends = {}
+        for module in snapshot['modules']:
+            if module['bypass']:
+                continue
+            key, settings = module['id'], module['settings']
+            if module['kind'] == 'syqon':
+                backends[key] = self.editors[key].cli.text().strip()
+            if module['kind'] == 'separate_stars' and not settings.crop_only and settings.engine=='starnet':
+                try:
+                    backends[key] = self.host.starnet_paths()
+                except Exception as exc:
+                    backends[key] = exc
+        return backends
+
+    def launch_roi(self):
+        from .roi_preview import validate_path, RegionJob
+        if self.busy or self.roi_box is None:return
+        try:
+            snap=self.snapshot()
+            validate_path(snap)
+            snap['backends']=self.graph_backends(snap)
+        except ValueError as exc:
+            self.roi_fallback(str(exc));return
+        self.timer.stop()
+        self.pending=False
+        self.roi_running=self.busy=True
+        self.cancel_token=threading.Event()
+        self.roi_label.setText('Updating ROI · outside shows previous preview')
+        events=Events(self)
+        self.roi_events=events
+        revision=self.revision
+        def finished(data):
+            from PyQt6.QtGui import QImage,QPixmap
+            self.busy=self.roi_running=False
+            events.deleteLater()
+            if not self.roi_button.isChecked():
+                if self.pending:self.timer.start()
+                return
+            if revision!=self.revision:
+                self.timer.start()
+                return
+            if not data or 'error' in data:
+                self.roi_overlay.hide()
+                self.roi_label.setText('ROI · '+data.get('error','Calculation cancelled.'))
+                return
+            self.roi_pipeline=data['region']
+            pixels=data['pixels']
+            h,w=pixels.shape[:2]
+            image=QImage(pixels.data,w,h,pixels.strides[0],QImage.Format.Format_RGB888)
+            self.roi_overlay.setPixmap(QPixmap.fromImage(image))
+            self.roi_overlay.setPos(*(a+b for a,b in zip(self.roi_box,data['offset'])))
+            self.roi_overlay.show()
+            label=f'ROI {w} × {h} · outside shows previous preview'
+            self.roi_label.setText(' · '.join([label,*data['warnings']]))
+            for key,d in data['diagnostics'].items():
+                editor=self.editors.get(key)
+                if 'mask_document' not in d and hasattr(editor,'update_diagnostics'):editor.update_diagnostics(d)
+        events.done.connect(finished)
+        self.pool.start(RegionJob(self.pipeline,self.roi_pipeline,self.roi_box,snap,self.clipping.isChecked(),self.cancel_token,events))
+
     def pick_sky_region(self,roi):
+        if self.roi_button.isChecked():
+            self.open_roi(roi);return
         editor=getattr(self,'sky_picker',None)
         if editor is None:return
         if self.busy or self.displayed is None or self.displayed['snapshot'].get('revision')!=self.revision:
@@ -462,6 +630,10 @@ class ChainDialog(InstrumentDialog):
             self.point.blockSignals(blocked)
 
     def arm_curve_picker(self,editor,enabled):
+        if enabled and self.roi_button.isChecked():
+            editor.pick_button.setChecked(False)
+            self.status.setText("Turn off Use ROI to sample the full preview.")
+            return
         if enabled:
             picker=getattr(self,'stretch_picker',None)
             if picker is not None:picker.pick.setChecked(False)
@@ -471,7 +643,8 @@ class ChainDialog(InstrumentDialog):
             self.view.viewport().setCursor(Qt.CursorShape.CrossCursor)
             key=next((k for k,e in self.editors.items() if e is editor),None)
             if key is not None:self.point.setCurrentIndex(self.point.findData(key))
-            self.status.setText('Click the preview to select a point on '+editor.mode.currentText()+'. Master samples the RGB mean.')
+            name=editor.curve_select.currentText() if editor.kind=='palette_native' else editor.mode.currentText()
+            self.status.setText('Click the preview to select a point on '+name+'.')
         elif self.curve_picker is editor:
             self.curve_picker=None;self.view.curve_pick_mode=False;self.view.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
     def arm_stretch_picker(self, editor, enabled):
@@ -539,6 +712,22 @@ class ChainDialog(InstrumentDialog):
         key=next((k for k,e in self.editors.items() if e is editor),None)
         modules=p['snapshot']['modules'];index=next((i for i,m in enumerate(modules) if m['id']==key),None)
         if index is None:return
+        if editor.kind=='palette_native':
+            diagnostic=p.get('diagnostics',{}).get(key,{})
+            inputs=diagnostic.get('curve_inputs')
+            plane=inputs[editor.curve_index] if inputs else None
+            if plane is None:
+                self.status.setText('No input samples for the selected Palette curve.');return
+            h,w=diagnostic['native_shape'][:2]
+            if not (0<=x<w and 0<=y<h):return
+            stride=diagnostic['curve_stride']
+            row=min(plane.shape[0]-1,round(y/stride));col=min(plane.shape[1]-1,round(x/stride))
+            value=float(plane[row,col])
+            if not 0<=value<=1:
+                self.status.setText('Sample is outside the curve range 0–1.');return
+            editor.graph.add_at(value);editor.sync_coordinates();editor.raise_()
+            self.status.setText(f'{editor.curve_select.currentText()} · {value:.5f} at sampled pixel ({col*stride}, {row*stride})')
+            return
         ingress=p['base'] if index==0 else p['stages'].get(modules[index-1]['id'])
         if ingress is None:self.status.setText('Refresh the Curves preview before sampling.');return
         ingress_key='input' if index==0 else modules[index-1]['id']
@@ -560,6 +749,9 @@ class ChainDialog(InstrumentDialog):
     def open_inspector(self,key):
         editor=self.input_editor if key=='input' else self.output_editor if key=='output' else self.editors.get(key)
         if editor is None:return
+        if key in self.kinds and self.kinds[key]=='separate_stars' and self.roi_button.isChecked():
+            self.status.setText('ROI runs separation privately. Turn off Use ROI to open the full-frame separation panel.')
+            return
         if key in self.kinds and self.kinds[key]=='separate_stars':
             editor.open_panel()
             return
@@ -643,6 +835,7 @@ class ChainDialog(InstrumentDialog):
         for token in set(self.pipeline.freeze_frames)-active:
             self.pipeline.freeze_frames.pop(token,None);self.pipeline.freeze_proxies.pop(token,None)
     def launch_pending_freeze(self):
+        if self.roi_button.isChecked():return False
         if self.busy:return False
         while self.freeze_queue:
             key=self.freeze_queue.pop(0);editor=self.editors.get(key)
@@ -663,6 +856,9 @@ class ChainDialog(InstrumentDialog):
                 if self.busy:return True
         return False
     def request_freeze(self,editor):
+        if self.roi_button.isChecked():
+            self.status.setText('ROI uses a private Freeze. Turn off Use ROI to refresh the full checkpoint.')
+            return
         if self.busy:
             if self.active_freeze==editor.key:
                 editor.set_phase('CAPTURING','Capturing at full resolution…');return
@@ -789,12 +985,27 @@ class ChainDialog(InstrumentDialog):
         # editor. graph_changed schedules a preview after registration.
         if self.loading or any(node.key not in self.editors for node in self.canvas.modules):
             return
+        self.clear_previous_progress()
+        if self.roi_button.isChecked():
+            from .roi_preview import validate_path
+            try:validate_path(self.snapshot())
+            except ValueError as exc:
+                self.roi_fallback(str(exc));return
+            self.revision+=1
+            if self.roi_box is not None:
+                self.pending=True
+                if getattr(self,'roi_running',False):self.cancel_token.set()
+                self.timer.start()
+            return
         picker = getattr(self, 'stretch_picker', None)
         if picker is not None and self.point.findData(picker.key) < 0:
             picker.pick.setChecked(False)
         mask_editor = getattr(self, 'stretch_mask_editor', None)
         if mask_editor is not None and self.point.findData(mask_editor.key) < 0:
             mask_editor.rows[mask_editor.details.currentIndex()].show_mask.setChecked(False)
+        for panel in self.editors.values():
+            if panel.kind=='palette_native' and panel.curve_data:
+                panel.curve_data={};panel.show_histogram()
         if not getattr(self, '_invalidating_masks', False):
             self._invalidating_masks = True
             try:
@@ -829,10 +1040,13 @@ class ChainDialog(InstrumentDialog):
                 self.pipeline.star_pairs.pop(key,None)
         self.revision+=1;self.pending=True;self.timer.start()
     def launch_preview(self):
+        if self.roi_button.isChecked():
+            self.launch_roi();return
         if self.busy:return
         if self.resolved_state()=='unknown':self.pending=False;self.status.setText('Open INPUT and confirm the image data state.');return
         self.start(False)
-    def start(self,render,output_format=None):
+    def start(self,render,output_format=None,rebuilt=None):
+        if rebuilt is None:self.clear_previous_progress()
         if self.launch_pending_freeze():return
         try:
             snapshot=self.snapshot(require_output=render)
@@ -865,8 +1079,11 @@ class ChainDialog(InstrumentDialog):
         if render:
             self.canvas.setEnabled(False)
             for e in [self.input_editor,self.output_editor]+list(self.editors.values()):e.setEnabled(False)
-        self.pool.start(Job(self.pipeline,snapshot,self.events,self.cancel_token,render))
+        reuse = rebuilt if snapshot.get("preview_point")=="output" and not snapshot.get("stretch_view") else None
+        self.pool.start(Job(self.pipeline,snapshot,self.events,self.cancel_token,render,rebuilt=reuse))
     def request_display(self,*args):
+        if self.roi_button.isChecked():
+            self.schedule();return
         if self.loading:return
         self.display_epoch+=1;self.pending_display=True
         if not self.busy:self.launch_display()
@@ -903,17 +1120,31 @@ class ChainDialog(InstrumentDialog):
         self.error_notice.hide()
 
     def completed(self,payload):
+        if getattr(self,'cold_preview_revision',None) == payload.get('snapshot',{}).get('revision',-1):
+            self.recalculate_button.setEnabled(True)
+            if self.cold_preview_revision!=self.revision:
+                self.full_progress_state('Superseded')
+            elif payload.get('cancelled') or self.cancel_token.is_set():
+                self.full_progress_state('Cancelled')
+            elif payload.get('error') or payload.get('processing_error'):
+                self.full_progress_state('Failed')
         if not payload.get('error') and (payload.get('render') or payload.get('snapshot',{}).get('revision')==self.revision):
             for key,diagnostic in payload.get('diagnostics',{}).items():
                 editor=self.editors.get(key)
+                if editor is not None and editor.kind=='palette_native' and payload.get('snapshot',{}).get('revision')!=self.revision:
+                    continue
                 if editor is not None and editor.kind == 'masks':
                     editor.accept_diagnostic(diagnostic, payload.get('snapshot',{}).get('revision'))
                 if editor is not None and editor.kind in ('stretch','statistical','compressor','parametric','filament','palette','palette_native','curves','freeze','recombine_stars','background_neutralization','multichannel_stretch'):editor.update_diagnostics(diagnostic)
         if payload.get('display_only'):
             self.busy=False;self.render_button.setEnabled(True);self.export_button.setEnabled(True)
             if payload['epoch']==self.display_epoch and payload['revision']==self.revision:
-                if payload.get('error'):self.show_error('Display: '+payload['error'])
+                if payload.get('error'):
+                    if self.cold_preview_revision is not None:self.full_progress_state('Failed')
+                    self.show_error('Display: '+payload['error'])
                 else:self.displayed.update({key:payload[key] for key in ('view_raw','view_mapped','view_state','display_applied')});self.show_result()
+            if self.cold_preview_revision is not None and self.cold_preview_revision!=self.revision:
+                self.full_progress_state('Superseded')
             if self.launch_pending_freeze():return
             if self.pending:self.timer.start()
             elif self.pending_display:self.launch_display()
@@ -956,6 +1187,8 @@ class ChainDialog(InstrumentDialog):
         if self.pending:self.timer.start()
         elif self.pending_display:self.launch_display()
     def show_result(self,*args):
+        if self.roi_button.isChecked():
+            self.schedule();return
         if self.displayed is None:return
         p=self.displayed
         if 'view_mapped' not in p:return
@@ -991,6 +1224,23 @@ class ChainDialog(InstrumentDialog):
         error=p.get('processing_error','')
         prefix=(error+' — OUTPUT unavailable: showing '+p.get('last_valid','INPUT')+'. ') if error else ''
         self.status.setText(prefix+(p.get('solo_label','')+' · ' if p.get('solo_label') else '')+f'{quality} · {visual} · data outside 0–1: {lo.mean():.2%} / {hi.mean():.2%} · display: {visual_lo.mean():.2%} / {visual_hi.mean():.2%}'+(' · '+'; '.join(p['notes']) if p['notes'] else ''))
+        if (self.cold_preview_revision is not None and
+                self.cold_preview_revision==self.revision==p['snapshot'].get('revision') and
+                not error and not self.pending_display):
+            self.full_progress_state('Complete')
+
+    def full_progress_state(self,text):
+        running=text=='Recalculating full image…'
+        self.full_progress_label.setText(text)
+        self.full_progress.setRange(0,0 if running else 1)
+        self.full_progress.setValue(int(text=='Complete'))
+        self.full_progress_panel.show()
+        if not running:self.cold_preview_revision=None
+
+    def clear_previous_progress(self):
+        if self.full_progress.maximum()!=0:
+            self.full_progress_panel.hide()
+
     def request_stretch_auto(self, editor):
         if self.busy:
             self.status.setText('Wait for processing before using Auto.')
@@ -1059,13 +1309,110 @@ class ChainDialog(InstrumentDialog):
             if self.pending:self.timer.start()
             elif self.pending_display:self.launch_display()
         events.done.connect(finished);self.pool.start(Job(self.pipeline,snapshot,events,self.cancel_token,False))
+    def recalculate_chain(self):
+        if self.roi_button.isChecked():
+            self.roi_entry_revision=-1
+            self.roi_button.setChecked(False)
+            return
+        from .recalculate import RecalculateJob
+        self.full_progress_state('Recalculating full image…')
+        if self.busy:
+            if not self.recalculate_button.isEnabled():
+                return
+            self.recalculate_button.setEnabled(False)
+            self.status.setText('Waiting for the current operation…')
+            self.cold_wait = QTimer(self)
+            def when_idle():
+                if not self.busy:
+                    self.cold_wait.stop()
+                    self.cold_wait.deleteLater()
+                    self.recalculate_button.setEnabled(True)
+                    self.recalculate_chain()
+            self.cold_wait.timeout.connect(when_idle)
+            self.cold_wait.start(80)
+            return
+        try:
+            snapshot = self.snapshot(require_output=True)
+            if snapshot['state'] == 'unknown':
+                raise ValueError('INPUT · confirm the data state.')
+        except ValueError as exc:
+            self.full_progress_state('Failed')
+            self.show_error(str(exc))
+            return
+        backends = self.graph_backends(snapshot)
+        self.timer.stop()
+        self.pending = self.pending_display = False
+        self.busy = True
+        self.revision += 1
+        revision = self.revision
+        self.last_output = None
+        self.cancel_token = threading.Event()
+        self.setEnabled(False)
+        self.status.setText('Recalculating full image…')
+        events = Events(self)
+        self.cold_events = events
+        events.progress.connect(self.status.setText)
+        def finished(payload):
+            self.busy = False
+            self.setEnabled(True)
+            self.cold_events.deleteLater()
+            if self.revision != revision:
+                self.full_progress_state('Superseded')
+                self.show_error('Chain changed during recalculation. Output was not updated.')
+                return
+            if self.cancel_token.is_set() or 'error' in payload:
+                self.full_progress_state('Cancelled' if self.cancel_token.is_set() else 'Failed')
+                self.status.setText('Full image was not updated.')
+                self.show_error('Recalculation interrupted · '+payload.get('error','cancelled'))
+                return
+            pipeline, updates, output = payload['result']
+            old = self.pipeline
+            # Detached and bypassed modules keep their existing private captures.
+            for key, editor in self.editors.items():
+                if key in updates:
+                    continue
+                if editor.kind=='freeze':
+                    token=editor.settings().token
+                    if token in old.freeze_frames:pipeline.freeze_frames[token]=old.freeze_frames[token]
+                for attr in ('star_pairs','syqon_results'):
+                    stored=getattr(old,attr)
+                    if key in stored:getattr(pipeline,attr)[key]=stored[key]
+            self.pipeline = pipeline
+            self.loading = True
+            try:
+                for key, settings in updates.items():
+                    editor = self.editors[key]
+                    if editor.kind=='syqon':
+                        editor.params=settings
+                        editor.refresh()
+                    else:
+                        editor.restore(settings)
+            finally:
+                self.loading = False
+            self.last_output = output['output']
+            self.clear_error()
+            self.freeze_queue[:] = [key for key in self.freeze_queue if key not in updates]
+            self.cold_preview_revision = self.revision
+            self.status.setText('Applying preview…')
+            self.recalculate_button.setEnabled(False)
+            self.start(False,rebuilt=output)
+            if not self.busy:
+                self.recalculate_button.setEnabled(True)
+                self.full_progress_state('Failed')
+        events.done.connect(finished)
+        self.pool.start(RecalculateJob(self.pipeline,snapshot,backends,self.cancel_token,events))
+
     def render(self):
+        if self.roi_button.isChecked():
+            self.status.setText("Turn off Use ROI to compute the full image.");return
         if self.busy:self.status.setText('Wait for the current preview.');return
         if self.resolved_state()=='unknown':self.open_inspector('input');return
         if self.host is None or not callable(getattr(self.host,'publish',None)):
             self.status.setText('RENDER requires a connected host. Use EXPORT FITS to save a file.');return
         self.start(True,output_format='Host document')
     def export_fits(self):
+        if self.roi_button.isChecked():
+            self.status.setText("Turn off Use ROI to compute the full image.");return
         if self.busy:self.status.setText('Wait for the current preview.');return
         if self.resolved_state()=='unknown':self.open_inspector('input');return
         self.format.setCurrentText(self.file_format.currentText())

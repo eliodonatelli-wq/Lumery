@@ -71,8 +71,9 @@ def _statistics(data, settings, cancel):
                 constant=constant, scaled_median=scaled_median)
 
 
-def _transfer(data, settings, cancel):
-    reference = _statistics(data, settings, cancel)
+def _transfer(data, settings, cancel, reference=None):
+    if reference is None:
+        reference = _statistics(data, settings, cancel)
     if reference['constant']:
         # No invented structure or arbitrary pedestal on an empty/constant plane.
         return data.copy(), reference
@@ -124,7 +125,7 @@ def _ratio(rgb, luminance, target, *, limit=True):
     return result / np.maximum(1., peak)[..., None]
 
 
-def _finish(data, settings, cancel, rgb=False, normalize=True, *, limit=True):
+def _finish(data, settings, cancel, rgb=False, normalize=True, *, limit=True, peaks=None):
     _check(cancel)
     result = _curves(data, settings)
     if settings.hdr and settings.hdr_amount > 0:
@@ -138,13 +139,13 @@ def _finish(data, settings, cancel, rgb=False, normalize=True, *, limit=True):
         else:
             result = _hdr(result, settings.hdr_amount, settings.hdr_knee)
     if normalize and settings.normalize:
-        maximum = float(result.max())
+        maximum = peaks(result) if peaks else float(result.max())
         if maximum > 0:
             result = result / maximum
     return np.clip(result, 0., 1.) if limit else result
 
 
-def process(image, settings, cancel=None, *, selective_hdr=None, hdr_diagnostics=None):
+def process(image, settings, cancel=None, *, selective_hdr=None, hdr_diagnostics=None, full_reference=None):
     """Return native pixels and references; never modify or silently rescale input.
 
     Constants are retained with an explicit diagnostic. Median placement refers
@@ -164,23 +165,31 @@ def process(image, settings, cancel=None, *, selective_hdr=None, hdr_diagnostics
     limit = selective_hdr is None
     reference_result = None
     references = []
+    peaks=[]
+    def peak(values):
+        value=full_reference['normalization_peaks'][len(peaks)] if full_reference else float(values.max())
+        peaks.append(value)
+        return value
+    def transfer(values):
+        ref=full_reference['references'][len(references)] if full_reference else None
+        return _transfer(values,settings,cancel,ref)
     if a.ndim == 2:
-        result, reference = _transfer(data, settings, cancel)
+        result, reference = transfer(data)
         references.append(reference)
-        result = _finish(result, settings, cancel, limit=limit) if not reference['constant'] else result
+        result = _finish(result, settings, cancel, limit=limit, peaks=peak) if not reference['constant'] else result
     elif settings.mode == 'unlinked':
         planes = []
         for channel in range(3):
-            plane, reference = _transfer(data[..., channel], settings, cancel)
+            plane, reference = transfer(data[...,channel])
             planes.append(plane); references.append(reference)
-        result = _finish(np.stack(planes, axis=-1), settings, cancel, rgb=True, limit=limit)
+        result = _finish(np.stack(planes, axis=-1), settings, cancel, rgb=True, limit=limit, peaks=peak)
     else:
-        linked, reference = _transfer(data, settings, cancel)
+        linked, reference = transfer(data)
         references.append(reference)
-        linked = _finish(linked, settings, cancel, rgb=True, limit=limit)
+        linked = _finish(linked, settings, cancel, rgb=True, limit=limit, peaks=peak)
         if settings.mode == 'luma' and settings.luma_blend > 0:
             luminance = data @ LUMA
-            stretched, reference = _transfer(luminance, settings, cancel)
+            stretched, reference = transfer(luminance)
             references.append(reference)
             # Match the two curve stages of the installed luma branch.
             stretched = _finish(stretched, settings, cancel, normalize=False, limit=limit)
@@ -193,8 +202,9 @@ def process(image, settings, cancel=None, *, selective_hdr=None, hdr_diagnostics
                     luma = luma / maximum
                 reference_result = ((1.-settings.luma_blend)*np.clip(linked, 0., 1.)
                                     + settings.luma_blend*reference_luma)
-            if limit and settings.normalize and luma.max() > 0:
-                luma = luma / luma.max()
+            if limit and settings.normalize:
+                maximum=peak(luma)
+                if maximum>0:luma=luma/maximum
             result = (1.-settings.luma_blend)*linked + settings.luma_blend*luma
         else:
             result = linked
@@ -206,7 +216,7 @@ def process(image, settings, cancel=None, *, selective_hdr=None, hdr_diagnostics
         result = apply_shoulder(data, result, selective_hdr, reference_result, diagnostics=hdr_diagnostics)
     result = np.clip(result, 0., 1.).astype(a.dtype)
     return result, dict(mode='mono' if a.ndim == 2 else settings.mode,
-                        references=references, target=settings.target,
+                        references=references, normalization_peaks=peaks, target=settings.target,
                         output_median=float(np.median(result)),
                         constant_planes=sum(r['constant'] for r in references),
                         range=[float(result.min()), float(result.max())])

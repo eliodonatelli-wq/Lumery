@@ -245,7 +245,9 @@ class NodeCanvas(QGraphicsView):
         self._fitting=True
         try:
             from PyQt6.QtGui import QTransform
-            scale=min(1.,max(.5,(self.viewport().width()-4)/440))
+            # Use the same fitting width on both sides of the scrollbar threshold.
+            width=self.contentsRect().width()-self.verticalScrollBar().sizeHint().width()
+            scale=min(1.,max(.5,(width-4)/440))
             if abs(self.transform().m11()-scale)>.002:self.setTransform(QTransform.fromScale(scale,scale))
             minimum=QRectF(0,0,440,max(650,self.viewport().height()/scale-2))
             self.scene().setSceneRect(self.sceneRect().united(minimum));self.expand_scene()

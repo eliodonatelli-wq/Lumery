@@ -1,4 +1,5 @@
 from __future__ import annotations
+from lumerys_core.slider_ui import SliderReset
 SCRIPT_NAME = 'Ha / OIII / Synthetic SII (OSC) v9.7'
 SCRIPT_GROUP = 'Narrowband'
 SCRIPT_DESCRIPTION = 'HOO and synthetic SHO with bounded channel balancing, smooth tone curves and shared preview/output references.'
@@ -255,6 +256,7 @@ class SliderRow(QHBoxLayout):
         self.spin.setRange(minimum, maximum)
         self.spin.setSingleStep(step)
         self.spin.setValue(value)
+        SliderReset(self.slider, lambda: self.spin.setValue(value))
         self.spin.setFixedWidth(90)
         self.slider.valueChanged.connect(self._from_slider)
         self.spin.valueChanged.connect(self._from_spin)

@@ -11,6 +11,7 @@ from .instrument_style import InstrumentDialog
 from .statistical_editor import StatisticalEditor
 from .stretch import StretchPass, StretchSettings
 from .stretch_blend import MODES
+from .slider_ui import paired_field, display_value
 from .stretch_mask import encode_reference, mask_settings
 from .selective_hdr import HDRSettings
 
@@ -42,9 +43,8 @@ class PassControls:
         self.opacity.setRange(0, 100)
         self.opacity.setAccessibleName('Opacity')
         self.opacity.setMinimumWidth(90)
-        self.opacity_label = QLabel('Opacity 0%')
-        self.opacity_label.setMinimumWidth(self.opacity_label.fontMetrics().horizontalAdvance('Opacity 100%'))
-        self.opacity.valueChanged.connect(lambda value: self.opacity_label.setText(f'Opacity {value}%'))
+        self.opacity_label = QLabel('Opacity')
+        self.opacity_number = paired_field(self.opacity, StretchPass().opacity, '%')
         self.opacity.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.opacity.installEventFilter(editor)
         self.blend_mode = QComboBox()
@@ -53,7 +53,7 @@ class PassControls:
         self.locked = QPushButton('Lock')
         self.locked.setCheckable(True)
         self.locked.setToolTip('Lock algorithm and adjustments. If upstream changes, recalculate with the locked settings.')
-        for widget in (self.select, self.enabled, self.algorithm, self.blend_mode, self.opacity_label, self.opacity, self.locked):
+        for widget in (self.select, self.enabled, self.algorithm, self.blend_mode, self.opacity_label, self.opacity, self.opacity_number, self.locked):
             layout.addWidget(widget)
 
         self.panel = QStackedWidget(editor)
@@ -114,13 +114,13 @@ class PassControls:
                 slider.setToolTip('Highlights at or above this level are masked. At 100%, highlights are unrestricted.')
             slider.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             slider.installEventFilter(editor)
-            slider.valueChanged.connect(
-                lambda value, label=label, title=title, unit=unit: label.setText(f'{title} {value}{unit}'))
-            label.setText(f'{title} 0{unit}')
+            label.setText(title)
+            number = paired_field(slider, getattr(StretchPass().mask, key), unit)
             slider.valueChanged.connect(editor.schedule)
             self.mask_sliders[key] = slider
             row.addWidget(label)
             row.addWidget(slider, 1)
+            row.addWidget(number)
             mask_layout.addLayout(row)
         self.mask_enabled.toggled.connect(editor.schedule)
         self.mask_inverted.toggled.connect(editor.schedule)
@@ -147,15 +147,25 @@ class PassControls:
             slider.setAccessibleName(f'Selective HDR {title}')
             slider.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             slider.installEventFilter(editor)
+            label.setText(title)
+            default = getattr(HDRSettings(), key)
             if key == 'threshold':
-                slider.valueChanged.connect(
-                    lambda value, label=label: label.setText(f'Threshold {self.hdr_threshold():.3f}%'))
+                number = paired_field(slider, default, '%', decimals=3, step=.001,
+                                      decode=lambda t: t/10 if self.hdr_relative.isChecked() else threshold_percent(t),
+                                      encode=lambda v: round(v*10) if self.hdr_relative.isChecked() else threshold_tick(v))
+                self.hdr_threshold_number = number
+                def update_step(_):
+                    number = self.hdr_threshold_number
+                    number.setSingleStep(.1 if self.hdr_relative.isChecked() or number.value() >= 1 else .001)
+                number.valueChanged.connect(update_step)
+                slider.valueChanged.connect(update_step)
             else:
-                slider.valueChanged.connect(lambda value, label=label, title=title: label.setText(f'{title} {value}%'))
+                number = paired_field(slider, default, '%')
             slider.valueChanged.connect(editor.schedule)
             self.hdr_sliders[key] = slider
             row.addWidget(label)
             row.addWidget(slider, 1)
+            row.addWidget(number)
             hdr_layout.addLayout(row)
         self.hdr_relative.toggled.connect(self.update_hdr_scale)
         self.hdr_relative.toggled.connect(editor.schedule)
@@ -185,10 +195,12 @@ class PassControls:
         percent = threshold_percent(slider.value()) if relative else slider.value() / 10
         slider.setMaximum(1000 if relative else 1990)
         slider.setValue(round(percent * 10) if relative else threshold_tick(percent))
+        display_value(self.hdr_threshold_number, self.hdr_threshold())
+        self.hdr_threshold_number.setSingleStep(.1 if relative or self.hdr_threshold() >= 1 else .001)
 
     def apply_lock(self, locked):
         self.locked.setText('Unlock' if locked else 'Lock')
-        for widget in (self.algorithm, self.blend_mode, self.opacity, self.panel):
+        for widget in (self.algorithm, self.blend_mode, self.opacity, self.opacity_number, self.panel):
             widget.setEnabled(not locked)
 
     def settings(self):

@@ -1,5 +1,6 @@
 """Three independently editable signal curves, using the existing curve widget."""
 from PyQt6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QComboBox,QCheckBox,QPushButton,QLabel,QDoubleSpinBox,QDialog
+from .curve_scale import scale_selector
 from .gas_curve_graph import GasCurveGraph
 from .instrument_style import InstrumentDialog,apply_inspector_style
 from .gas_curves import validate,NAMES
@@ -12,8 +13,9 @@ class GasCurvePanel(QWidget):
         self.select=QComboBox();self.select.addItems(('Hα','OIII','Synthetic SII'));root.addWidget(self.select)
         self.graph=GasCurveGraph();self.graph.setMinimumSize(400,300);root.addWidget(self.graph)
         root.addWidget(QLabel('Hα: red · OIII: cyan · synthetic SII: gold'))
-        zoom=QCheckBox('Expand shadows · graph only');zoom.toggled.connect(self.zoom);root.addWidget(zoom)
+        root.addWidget(scale_selector(self.graph))
         row=QHBoxLayout();self.bypass=QCheckBox('Bypass selected gas');row.addWidget(self.bypass)
+        delete=QPushButton('Delete point');delete.clicked.connect(self.graph.delete_selected);row.addWidget(delete)
         reset=QPushButton('Reset selected');reset.clicked.connect(self.reset);row.addWidget(reset);root.addLayout(row)
         coords=QHBoxLayout();self.x=QDoubleSpinBox();self.y=QDoubleSpinBox()
         for name,spin in (('Input',self.x),('Output',self.y)):
@@ -22,7 +24,7 @@ class GasCurvePanel(QWidget):
         self.protect=QCheckBox('Protect coherent weak nebulosity · soft sky mask');root.addWidget(self.protect)
         self.strength=QDoubleSpinBox();self.strength.setRange(0,100);self.strength.setSuffix(' %');self.strength.setValue(80);root.addWidget(self.strength)
         self.mask_button=QPushButton('View correction mask');self.mask_button.setEnabled(False);self.mask_button.clicked.connect(self.show_mask);root.addWidget(self.mask_button)
-        note=QLabel('Curves precede RGB mixing. Anchored black / white endpoints. No automatic stretch. Protection uses the Sky reference when supplied; uncertain sky estimates reduce the correction. Compare uses the same palette and faders.')
+        note=QLabel('Curves precede RGB mixing. Movable black / white endpoints. No automatic stretch. Protection uses the Sky reference when supplied; uncertain sky estimates reduce the correction. Compare uses the same palette and faders.')
         note.setWordWrap(True);root.addWidget(note)
         self.select.currentIndexChanged.connect(self.switch);self.graph.changed.connect(self.changed);self.bypass.toggled.connect(self.changed)
         for control in (self.compare,self.protect):control.toggled.connect(self.changed)
@@ -39,7 +41,6 @@ class GasCurvePanel(QWidget):
         image=QImage(data.data,w,h,data.strides[0],QImage.Format.Format_Grayscale8).copy()
         self.mask_dialog=InstrumentDialog(self);layout=QVBoxLayout(self.mask_dialog);layout.addWidget(QLabel('White: correction applied · black: signal protected / uncertain sky'))
         label=QLabel();label.setPixmap(QPixmap.fromImage(image));layout.addWidget(label);self.mask_dialog.setWindowTitle('Gas curves · correction mask');apply_inspector_style(self.mask_dialog);self.mask_dialog.show()
-    def zoom(self,enabled):self.graph.shadow_zoom=enabled;self.graph.update()
     def sync(self):
         i=self.graph.selected
         for spin in (self.x,self.y):spin.setEnabled(i is not None)

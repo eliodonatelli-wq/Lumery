@@ -5,6 +5,7 @@ from time import perf_counter
 from PyQt6.QtCore import QRunnable
 from PyQt6.QtWidgets import (QVBoxLayout,QHBoxLayout,QFormLayout,QWidget,QLabel,QComboBox,
                              QCheckBox,QDoubleSpinBox,QPushButton,QLineEdit,QFileDialog)
+from .slider_ui import PercentNumber
 from .instrument_style import InstrumentDialog
 from .syqon import SyqonSettings,SyqonResult,MODELS,discover_cli,run,valid_result
 from .freeze import signature
@@ -44,7 +45,7 @@ class SyqonEditor(InstrumentDialog):
         self.reduction=QCheckBox('Star reduction');self.deblur=QCheckBox('Deblur')
         for box in (self.correction,self.reduction,self.deblur):options.addRow(box)
         self.level=self.number(0,10,3,.1);options.addRow('Reduction level',self.level)
-        self.strength=self.number(0,1,.45,.05);options.addRow('Deblur strength',self.strength)
+        self.strength=PercentNumber();self.strength.setValue(.45);options.addRow('Deblur strength',self.strength)
         form.addRow(self.parallax)
         note=QLabel('Uses the installed SyQon Studio account and model access. Run processes the full native input once. Preview and export reuse that result. The SyQon node returns the processed image.')
         note.setWordWrap(True);layout.addWidget(note)
@@ -102,6 +103,9 @@ class SyqonEditor(InstrumentDialog):
         return snapshot,upstream,modules[index]
 
     def start(self):
+        if self.owner.roi_button.isChecked():
+            self.status.setText('ROI runs a private separation. Turn off Use ROI to run on the full image.')
+            return
         if self.owner.busy:
             self.status.setText('Wait for the current Lumerys operation to finish, then Run.');return
         if self.bypass.isChecked():

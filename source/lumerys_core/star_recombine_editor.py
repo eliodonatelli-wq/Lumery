@@ -1,5 +1,6 @@
 """Controls for the shared Recombine Stars preview."""
 import math
+from lumerys_core.slider_ui import SliderReset, number_field, display_value
 from uuid import uuid4
 
 import numpy as np
@@ -28,7 +29,9 @@ class RecombineSlider(QWidget):
         self.slider.setRange(0, 1000)
         self.slider.setPageStep(50)
         self.slider.setMinimumWidth(160)
-        self.readout = QLabel()
+        self.readout = number_field(low, high, 9, (high-low)/1000, suffix)
+        self.readout.valueChanged.connect(self.setValue)
+        SliderReset(self.slider, lambda: self.setValue(initial))
         self.readout.setMinimumWidth(64)
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
@@ -56,7 +59,7 @@ class RecombineSlider(QWidget):
         blocked = self.slider.blockSignals(True)
         self.slider.setValue(round(fraction * self.slider.maximum()))
         self.slider.blockSignals(blocked)
-        self.readout.setText(f'{value:.4g}{self.suffix}')
+        display_value(self.readout, value)
         if old != value:
             self.valueChanged.emit(value)
 

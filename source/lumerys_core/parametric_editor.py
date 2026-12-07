@@ -1,5 +1,6 @@
 """Original parametric control layout and widgets, hosted by the chain."""
 import json
+from lumerys_core.slider_ui import SliderReset
 from pathlib import Path
 from .instrument_style import InstrumentDialog
 from PyQt6.QtCore import Qt,QLocale
@@ -39,6 +40,7 @@ class ParametricEditor(InstrumentDialog):
         self.master = QDoubleSpinBox(); self.master.setRange(-12,12); self.master.setDecimals(2); self.master.setSingleStep(.25); self.master.setSuffix(' dB')
         self.master.setToolTip('Overall output brightness gain after the equalizer and Mix. +6.02 dB doubles pixel values. Zero is neutral. Range protection may limit positive gain.')
         self.master_slider.setToolTip(self.master.toolTip())
+        SliderReset(self.master_slider, lambda: self.master.setValue(0))
         self.master_slider.valueChanged.connect(lambda value:self.master.setValue(value/100))
         self.master_slider.sliderReleased.connect(self.request_native)
         self.master.valueChanged.connect(self.master_changed)

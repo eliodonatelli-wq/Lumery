@@ -150,3 +150,38 @@ def photographic_modules(modules):
         for module in modules
         if module['kind'] != 'masks' or module['id'] in applied_masks
     ]
+
+
+def project_corrections(settings, parent, box, destination):
+    """Retile a full-stage edit into the private region's coordinate system."""
+    if settings.geometry != geometry_key(parent):
+        raise ValueError('Manual mask belongs to a different source or stage geometry.')
+    x, y, right, bottom = box
+    height, width = parent.shape
+    if not (0 <= x < right <= width and 0 <= y < bottom <= height):
+        raise ValueError('Mask preview rectangle lies outside its source stage.')
+    if destination.shape != (bottom-y, right-x):
+        raise ValueError('Regional mask shape differs from the requested rectangle.')
+    output = {}
+    for ty, tx, ref in settings.corrections:
+        sx, sy = tx*TILE, ty*TILE
+        shape = min(TILE, height-sy), min(TILE, width-sx)
+        left, top = max(x, sx), max(y, sy)
+        end, lower = min(right, sx+shape[1]), min(bottom, sy+shape[0])
+        if left >= end or top >= lower:
+            continue
+        tile = decode_manual_tile(ref, shape, (sx, sy))
+        for dy in range((top-y)//TILE, (lower-1-y)//TILE+1):
+            for dx in range((left-x)//TILE, (end-1-x)//TILE+1):
+                ox, oy = x+dx*TILE, y+dy*TILE
+                l, t = max(left, ox), max(top, oy)
+                r, b = min(end, ox+TILE), min(lower, oy+TILE)
+                key = dy, dx
+                if key not in output:
+                    output[key] = np.zeros((3, min(TILE,bottom-oy), min(TILE,right-ox)), np.float32)
+                target = output[key] if tile.ndim == 3 else output[key][0]
+                target[..., t-oy:b-oy, l-ox:r-ox] = tile[..., t-sy:b-sy, l-sx:r-sx]
+    corrections = tuple((dy,dx,encode_manual_tile(tile,(dx*TILE,dy*TILE)))
+                        for (dy,dx),tile in sorted(output.items()))
+    return replace(settings, geometry=geometry_key(destination), corrections=corrections,
+                   strokes=None, saved='')

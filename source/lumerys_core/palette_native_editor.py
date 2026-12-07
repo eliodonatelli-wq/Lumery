@@ -1,5 +1,7 @@
 """Native inspector: shared scheduling, curve widget and common image preview."""
+from lumerys_core.slider_ui import SliderReset, CompactNumber, PercentNumber, number_field, display_value
 from dataclasses import asdict
+from .curve_scale import scale_selector
 from .instrument_style import InstrumentDialog
 from PyQt6.QtCore import Qt,pyqtSignal,QTimer
 from PyQt6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QTabWidget,QWidget,QLabel,QPushButton,QCheckBox,QComboBox,QSlider,QLineEdit,QFileDialog,QScrollArea,QMessageBox,QApplication,QGroupBox
@@ -15,16 +17,17 @@ class NumericSlider(QWidget):
     valueChanged=pyqtSignal(float)
     STEPS=100000
     FINE_WINDOW=.005
-    def __init__(self,low,high,initial,logarithmic=False):
+    def __init__(self,low,high,initial,logarithmic=False, *, percent=False):
         super().__init__();self.low=float(low);self.high=float(high);self.logarithmic=logarithmic
-        self.default=float(initial)
+        self.default=self.current=float(initial)
         self.slider=ResettableSlider(Qt.Orientation.Horizontal);self.slider.setRange(0,self.STEPS);self.slider.setSingleStep(10);self.slider.setPageStep(500)
         self.fine=True;self.t_low=0.;self.t_high=1.
-        self.readout=QLabel();self.readout.setMinimumWidth(92);self.readout.setAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
+        self.readout=PercentNumber() if percent else number_field(low, high, 12, (high-low)/self.STEPS);self.readout.setMinimumWidth(92);self.readout.setAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
         row=QHBoxLayout(self);row.setContentsMargins(0,0,0,0);row.setSpacing(8);row.addWidget(self.slider,1);row.addWidget(self.readout)
-        self.slider.valueChanged.connect(self._changed);self.slider.doubleClicked.connect(self.reset_default);self.setValue(initial)
+        self.slider.valueChanged.connect(self._changed);self.readout.valueChanged.connect(self.setValue);SliderReset(self.slider, self.reset_default);self.setValue(initial)
         self.slider.setToolTip(f'{self.low:g} – {self.high:g}' + (' · logarithmic scale' if logarithmic else ''))
-    def value(self):
+    def value(self):return self.current
+    def slider_value(self):
         t=self.t_low+(self.t_high-self.t_low)*self.slider.value()/self.STEPS
         return self.low*(self.high/self.low)**t if self.logarithmic else self.low+(self.high-self.low)*t
     def _to_t(self,value):
@@ -33,17 +36,25 @@ class NumericSlider(QWidget):
     def _center(self,t):
         half=self.FINE_WINDOW/2;self.t_low=max(0.,min(t-half,1.-self.FINE_WINDOW));self.t_high=min(1.,self.t_low+self.FINE_WINDOW)
     def setValue(self,value):
+        previous=self.value()
         value=max(self.low,min(self.high,float(value)));t=self._to_t(value)
         if self.fine:self._center(t)
         else:self.t_low,self.t_high=0.,1.
-        self.slider.setValue(round((t-self.t_low)/(self.t_high-self.t_low)*self.STEPS));self._changed(self.slider.value(),False)
+        blocked=self.slider.blockSignals(True)
+        self.slider.setValue(round((t-self.t_low)/(self.t_high-self.t_low)*self.STEPS))
+        self.slider.blockSignals(blocked)
+        self.current=value
+        self.refresh(value!=previous)
     def setFine(self,enabled):
         self.fine=bool(enabled);self.setValue(self.value())
     def reset_default(self):
         self.setValue(self.default)
-    def _changed(self,_,emit=True):
+    def _changed(self,_):
+        self.current=self.slider_value()
+        self.refresh(True)
+    def refresh(self,emit):
         value=self.value()
-        self.readout.setText(f'{value:.8g}');self.readout.setToolTip(f'{value:.12g}')
+        display_value(self.readout, value);self.readout.setToolTip(f'{value:.12g}')
         if emit:self.valueChanged.emit(value)
 
 class GasStretchSlider(NumericSlider):
@@ -157,9 +168,49 @@ class NativePaletteEditor(InstrumentDialog):
         self.spin(f,'norm_offset','Common offset',-100,100);self.spin(f,'norm_scale','Common scale',.000001,10000,logarithmic=True)
         f=page('Curves')
         self.curve_select=QComboBox();self.curve_select.addItems(['Gas Hα','Gas OIII','Gas SII','Output R','Output G','Output B']);f.addRow(self.curve_select)
-        self.graph=CurveGraph();self.graph.setMinimumSize(400,300);f.addRow(self.graph)
+        self.graph=CurveGraph();self.graph.setMinimumSize(400,420)
+        self.graph.caption = 'Level · selected signal histograms (log counts)'
+        self.graph.colors = ('#ff6969','#56ded8','#ffdf87','#ff6969','#64db91','#6fa8ff')
+        self.graph.references = [IDENTITY]*6
+        f.addRow(self.graph)
+        self.curve_scale = scale_selector(self.graph)
+        f.addRow(self.curve_scale)
+        self.curve_data = {}
+        legend = QLabel(' · '.join(f'<span style="color:{color}">{self.curve_select.itemText(i)}</span>'
+                                  for i,color in enumerate(self.graph.colors)))
+        f.addRow(legend)
+        self.hist_note = QLabel()
+        f.addRow(self.hist_note)
+        self.show_histogram()
+        from PyQt6.QtWidgets import QDoubleSpinBox
+        self.point_fields = []
+        coordinates = QHBoxLayout()
+        for axis, label in enumerate(('Input','Output')):
+            spin = CompactNumber()
+            spin.setDecimals(5)
+            spin.setRange(0,1)
+            spin.setSingleStep(.001)
+            spin.setKeyboardTracking(False)
+            spin.valueChanged.connect(lambda value, i=axis: self.edit_coordinate(i, value))
+            self.point_fields.append(spin)
+            coordinates.addWidget(QLabel(label));coordinates.addWidget(spin)
+        f.addRow(coordinates)
+        amount=CompactNumber();amount.setRange(0,100);amount.setDecimals(323);amount.setSuffix(" %");amount.setKeyboardTracking(False)
+        self.controls["curve_amount"]=amount;amount.valueChanged.connect(self.curve_edited);f.addRow("Amount",amount)
+        self.point_timer = QTimer(self)
+        self.point_timer.timeout.connect(self.sync_coordinates)
+        self.point_timer.start(100)
+        delete = QPushButton('Delete point')
+        delete.clicked.connect(self.graph.delete_selected)
+        actions = QHBoxLayout();actions.addWidget(delete)
+        reset_all = QPushButton('Reset all curves')
+        reset_all.clicked.connect(self.reset_all_curves)
+        actions.addWidget(reset_all)
         n=QLabel('Monotone curves: click to add, drag to edit, right click to delete. Linear extrapolation outside the curve domain; no data clipping. Sky neutralization protects the white point after RGB curves. Legacy offset runs before RGB curves.');n.setWordWrap(True);f.addRow(n)
-        button=QPushButton('Reset selected curve');button.clicked.connect(lambda:self.graph.set_points(IDENTITY));f.addRow(button)
+        button=QPushButton('Reset selected curve');button.clicked.connect(lambda:self.graph.set_points(IDENTITY));actions.insertWidget(1,button)
+        close=QPushButton("Close");close.clicked.connect(self.close);actions.addWidget(close);f.addRow(actions)
+        self.pick_button=QPushButton("Pick point from preview");self.pick_button.setCheckable(True)
+        self.pick_button.toggled.connect(lambda enabled:owner.arm_curve_picker(self,enabled));f.addRow(self.pick_button)
         self.gas_hues=list(settings.gas_hue);self.gas_saturations=list(settings.gas_saturation)
         self.gas_color_group=QGroupBox('Selected gas color');color_form=QFormLayout(self.gas_color_group)
         self.gas_hue_control=GasColorSlider(-180.,180.,0.)
@@ -172,7 +223,7 @@ class NativePaletteEditor(InstrumentDialog):
         f.addRow(self.gas_color_group)
         self.gas_hue_control.valueChanged.connect(self.gas_color_changed)
         self.gas_sat_control.valueChanged.connect(self.gas_color_changed)
-        self.curve_select.currentIndexChanged.connect(self.switch_curve);self.graph.changed.connect(self.changed)
+        self.curve_select.currentIndexChanged.connect(self.switch_curve);self.graph.changed.connect(self.curve_edited)
         f=page('Sky protection')
         self.check(f,'protect','Neutralize sky using the selected rectangle')
         self.combo(f,'sky_method','Method',(('Protect white point','white_pivot'),('Legacy offset','offset')))
@@ -237,7 +288,7 @@ class NativePaletteEditor(InstrumentDialog):
     def check(self,f,k,label):
         c=QCheckBox(label);self.controls[k]=c;f.addRow(c);c.toggled.connect(self.changed)
     def spin(self,f,k,label,low,high,logarithmic=False):
-        c=NumericSlider(low,high,getattr(NativePaletteSettings(),k),logarithmic);self.controls[k]=c;f.addRow(label,c);c.valueChanged.connect(self.changed)
+        c=NumericSlider(low,high,getattr(NativePaletteSettings(),k),logarithmic,percent=k=="protection");self.controls[k]=c;f.addRow(label,c);c.valueChanged.connect(self.changed)
     def make_spin(self,low,high,default):
         c=NumericSlider(low,high,default);c.valueChanged.connect(self.changed);return c
     def spins(self,f,k,label,count,low,high):
@@ -373,9 +424,53 @@ class NativePaletteEditor(InstrumentDialog):
             for control,value in ((self.gas_hue_control,self.gas_hues[self.curve_index]),(self.gas_sat_control,100*self.gas_saturations[self.curve_index])):
                 blocked=control.blockSignals(True);control.setValue(value);control.blockSignals(blocked)
 
+    def curve_edited(self):
+        if not self.loading:
+            self.owner.follow_curve_preview(self)
+            self.changed()
+
+    def hideEvent(self,event):
+        if self.pick_button.isChecked():self.pick_button.setChecked(False)
+        super().hideEvent(event)
+
+    def show_histogram(self):
+        data=self.curve_data.get('curve_histograms')
+        pair=data[self.curve_index] if data else None
+        self.graph.input_histograms=self.graph.histograms=None
+        name=self.curve_select.currentText()
+        if pair is None:
+            self.hist_note.setText(name+' · No curve input data')
+        else:
+            before,after=pair
+            self.graph.input_histograms=before[None,:]
+            self.graph.histograms=after[None,:]
+            self.graph.histogram_color=self.graph.colors[self.curve_index]
+            self.hist_note.setText(name+(' · output solid / input dashed · log counts' if before.sum() else ' · no input samples within 0–1'))
+        self.graph.update()
+
+    def sync_coordinates(self):
+        index = self.graph.selected
+        for axis, field in enumerate(self.point_fields):
+            field.setEnabled(index is not None)
+            if index is not None and not field.hasFocus():
+                blocked = field.blockSignals(True)
+                field.setValue(self.graph.points[index][axis])
+                field.blockSignals(blocked)
+
+    def edit_coordinate(self, axis, value):
+        if self.graph.selected is not None:
+            point = list(self.graph.points[self.graph.selected])
+            point[axis] = value
+            self.graph.move_selected(*point)
+
+    def reset_all_curves(self):
+        self.controls["curve_amount"].setValue(100)
+        self.curves[:] = [IDENTITY]*6
+        self.graph.set_points(IDENTITY)
+
     def switch_curve(self,index):
-        self.curves[self.curve_index]=tuple(map(tuple,self.graph.points));self.curve_index=index
-        self.graph.set_points(self.curves[index],emit=False);self.sync_gas_color_controls()
+        self.curves[self.curve_index]=tuple(map(tuple,self.graph.points));self.curve_index=index;self.graph.active=index
+        self.graph.set_points(self.curves[index],emit=False);self.sync_gas_color_controls();self.show_histogram()
     def settings(self):
         d={};self.curves[self.curve_index]=tuple(map(tuple,self.graph.points))
         for k,c in self.controls.items():
@@ -395,7 +490,7 @@ class NativePaletteEditor(InstrumentDialog):
     def restore(self,s):
         self.gas_from=s.gas_from
         self.regular_inputs.setVisible(bool(self.gas_from))
-        self.loading=True;self.disconnect_sources();self.channel_refs=s.channel_snapshots;self.source_dirty.clear();self.curves=list(s.gas_curves+s.rgb_curves)
+        self.loading=True;self.disconnect_sources();self.channel_refs=s.channel_snapshots;self.source_dirty.clear();self.curves=list(s.gas_curves+s.rgb_curves);self.graph.references=self.curves
         self.gas_hues=list(s.gas_hue);self.gas_saturations=list(s.gas_saturation)
         self.profiles.restore(s.response_profile)
         for k,c in self.controls.items():
@@ -416,6 +511,7 @@ class NativePaletteEditor(InstrumentDialog):
         self.graph.set_points(self.curves[self.curve_index],emit=False);self.update_extraction_controls();self.refresh_channel_status();self.loading=False;self.update_stretch_controls();self.sync_gas_color_controls()
     def reset(self):self.restore(NativePaletteSettings());self.bypass.setChecked(False);self.owner.view.set_sky_roi(None);self.owner.schedule()
     def update_diagnostics(self,d):
+        self.curve_data=d;self.show_histogram()
         text='Native frame: '+str(d.get('native_shape','—'))+' · Palette RGB output range '+str(d.get('range','—'))+' · '+('Artificial SII' if d.get('synthetic_sii') else 'No synthetic SII')
         if d.get('gas_from'):
             text+=' · Using gases from Multichannel Stretch'

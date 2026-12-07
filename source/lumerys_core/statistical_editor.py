@@ -1,4 +1,5 @@
 """Statistical Stretch controls in the shared instrument interface."""
+from lumerys_core.slider_ui import SliderReset, PercentNumber, CompactNumber, display_value
 from dataclasses import asdict
 from PyQt6.QtCore import Qt, QLocale
 from PyQt6.QtWidgets import QVBoxLayout, QFormLayout, QHBoxLayout, QLabel, QCheckBox, QComboBox, QDoubleSpinBox, QPushButton, QSlider
@@ -37,18 +38,22 @@ class StatisticalEditor(InstrumentDialog):
         for key, label, low, high, decimals, step in (
             ('target', 'Target median', .001, .99, 3, .001),
             ('sigma', 'Black point σ', .5, 10., 2, .05),
-            ('luma_blend', 'Luma blend (0 = linked, 1 = luma)', 0., 1., 2, .01),
+            ('luma_blend', 'Luma blend (0% = linked, 100% = luma)', 0., 1., 2, .01),
             ('curves_strength', 'Curves strength', 0., 1., 2, .01),
             ('hdr_amount', 'HDR amount', 0., 1., 2, .01),
             ('hdr_knee', 'HDR knee', .1, .95, 2, .01)):
-            spin = QDoubleSpinBox(); spin.setRange(low, high); spin.setDecimals(decimals); spin.setSingleStep(step)
+            spin = PercentNumber() if key in ("luma_blend","curves_strength","hdr_amount") else CompactNumber()
+            if not isinstance(spin, PercentNumber): spin.setDecimals(323)
+            spin.setRange(low, high); spin.setSingleStep(step); spin.setKeyboardTracking(False)
             # Require focus before a wheel movement can change a number.
             spin.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             spin.installEventFilter(self)
             slider = StretchSlider(Qt.Orientation.Horizontal); factor = 10**decimals
+            slider.setProperty("factor",factor)
             slider.setRange(round(low*factor), round(high*factor)); slider.setSingleStep(1)
+            SliderReset(slider, lambda s=spin, k=key: s.setValue(getattr(StatisticalSettings(), k)))
             slider.valueChanged.connect(lambda value, s=spin, f=factor: s.setValue(value/f))
-            spin.valueChanged.connect(lambda value, s=slider, f=factor: s.setValue(round(value*f)))
+            spin.valueChanged.connect(lambda value, s=slider, f=factor: display_value(s, round(value*f)))
             row=QHBoxLayout();row.addWidget(slider,1);row.addWidget(spin)
             spin.setFixedWidth(100);self.sliders[key]=slider
             self.controls[key] = spin; form.addRow(label, row); spin.valueChanged.connect(self.changed)
@@ -97,7 +102,7 @@ class StatisticalEditor(InstrumentDialog):
             else: control.setValue(value)
             control.blockSignals(False)
             if key in self.sliders:
-                slider=self.sliders[key];slider.blockSignals(True);slider.setValue(round(value*10**control.decimals()));slider.blockSignals(False)
+                slider=self.sliders[key];slider.blockSignals(True);slider.setValue(round(value*slider.property("factor")));slider.blockSignals(False)
         self.update_controls()
 
     def reset(self):

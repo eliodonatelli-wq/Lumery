@@ -10,8 +10,6 @@ def validate_points(points):
         raise ValueError('Output curve needs 2–128 points.')
     if not np.isfinite(a).all() or np.any(a < 0) or np.any(a > 1):
         raise ValueError('Output curve points must be finite in [0,1].')
-    if not np.array_equal(a[[0, -1]], np.array(IDENTITY)):
-        raise ValueError('Output curve endpoints must stay at (0,0) and (1,1).')
     if np.any(np.diff(a[:, 0]) < 1e-6) or np.any(np.diff(a[:, 1]) < 0):
         raise ValueError('Output curve points must be ordered and monotone.')
     return a
@@ -41,6 +39,9 @@ def evaluate(values, points):
     values = np.asarray(values,dtype=np.float64)
     if tuple(map(tuple, points)) == IDENTITY:
         return values.copy()
+    if tuple(points[0]) != IDENTITY[0] or tuple(points[-1]) != IDENTITY[-1]:
+        from ...tone_curve import evaluate as evaluate_movable
+        return evaluate_movable(values, points)
     x,y,m = coefficients(points)
     # Bound the interpolation argument, then extend endpoint tangents outside.
     z = np.clip(values,0.,1.)

@@ -1,7 +1,7 @@
 """Launcher for the shared Lumerys code and Astro Suite adapter."""
 SCRIPT_NAME = 'Lumerys'
 SCRIPT_GROUP = 'Environments'
-SCRIPT_VERSION = '0.11.0-rc7'
+SCRIPT_VERSION = '0.11.0-rc8'
 SCRIPT_DESCRIPTION = 'Lumerys image-processing environment for Astro Suite Pro.'
 
 

@@ -1,4 +1,5 @@
 """B6 original parameter controls, adapted to a shared chain preview."""
+from lumerys_core.slider_ui import SliderReset
 from .instrument_style import InstrumentDialog
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QDialog,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QSlider,QSpinBox,QCheckBox,QComboBox,QScrollArea
@@ -20,6 +21,7 @@ class FilamentEditor(InstrumentDialog):
             slider=QSlider(Qt.Orientation.Horizontal);slider.setRange(0,100);slider.setValue(default)
             slider.setTickPosition(QSlider.TickPosition.TicksBelow);slider.setTickInterval(25)
             spin=QSpinBox();spin.setRange(0,100);spin.setValue(default);spin.setSuffix(' / 100')
+            SliderReset(slider, lambda s=spin, v=default: s.setValue(v))
             slider.valueChanged.connect(spin.setValue);spin.valueChanged.connect(slider.setValue)
             spin.valueChanged.connect(self.schedule)
             reset=QPushButton('↺');reset.setToolTip('Reset '+str(default));reset.clicked.connect(lambda checked=False,s=spin,v=default:s.setValue(v))

@@ -58,6 +58,7 @@ def signature(pipeline,state,input_settings,integrated,modules):
                 if step.get('blend_mode') == 'Normal':
                     step.pop('blend_mode')
         if module['kind']=='palette_native':
+            if value.get('curve_amount') == 100:value.pop('curve_amount')
             source=value.get('gas_from') or providers.get(module['id'])
             if source:value['gas_from']=source
             else:value.pop('gas_from',None)

@@ -1,4 +1,5 @@
 """Qt interface. All scientific processing is delegated to core.process."""
+from lumerys_core.slider_ui import SliderReset
 from dataclasses import replace, asdict
 import json
 import time
@@ -72,8 +73,8 @@ class Fader(QWidget):
                 width:10px;margin:-6px 0;border-radius:3px;}}
         """)
         self.readout = spin(lo, hi, value, step, suffix)
-        self.readout.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
-        self.readout.setFixedWidth(75); self.readout.setFixedHeight(24)
+        SliderReset(self.slider, lambda: self.setValue(value))
+        self.readout.setMinimumWidth(92); self.readout.setFixedHeight(24)
         self.readout.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.slider.setValue(self._value_to_position(value))
         self._value = self.readout.value()

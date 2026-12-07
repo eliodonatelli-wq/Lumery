@@ -53,8 +53,14 @@ def automatic_rectangle(rgb, cancel):
     return x, y, box, box
 
 
-def neutralize(rgb, roi, strength, cancel):
+def neutralize(rgb, roi, strength, cancel, *, reference=None):
     source = rgb.astype(np.float32, copy=False)
+    if reference is not None:
+        if reference['peak']>1:source=source/reference['peak']
+        data=np.clip(source-np.array(reference['minimum'],dtype=source.dtype),0,1)
+        gain=np.array(reference['gain'],dtype=source.dtype)
+        result=np.clip(1-(1-data)*gain,0,1)
+        return (result if strength==1 else rgb+strength*(result-rgb)), dict(reference)
     peak = source.max()
     if peak > 1:
         source = source / float(peak)
@@ -67,7 +73,8 @@ def neutralize(rgb, roi, strength, cancel):
         w = max(1, min(width - x, int(round((x1 - x0) * width, 10))))
         h = max(1, min(height - y, int(round((y1 - y0) * height, 10))))
 
-    data = np.clip(source - source.min(axis=(0, 1)), 0, 1)
+    minimum=source.min(axis=(0,1))
+    data = np.clip(source - minimum, 0, 1)
     region = np.s_[y:y + h, x:x + w]
     background = np.median(data[region], axis=(0, 1))
     target = float(background.mean())
@@ -76,5 +83,5 @@ def neutralize(rgb, roi, strength, cancel):
     if strength < 1:
         result = rgb + strength * (result - rgb)
     return result, dict(roi=(x / width, y / height, (x + w) / width, (y + h) / height),
-                        automatic=roi is None, background=background.tolist(), target=target,
+                        automatic=roi is None, minimum=minimum.tolist(), gain=gain.tolist(), peak=float(peak), background=background.tolist(), target=target,
                         result=np.median(result[region], axis=(0, 1)).tolist())

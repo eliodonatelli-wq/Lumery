@@ -2,10 +2,14 @@
 import numpy as np
 from PyQt6.QtCore import Qt,QRectF
 from PyQt6.QtGui import QPainter,QColor,QPen,QPainterPath
+from .curve_scale import signal_level
 from .english_ui import OutputCurveEditor
 from .tone_curve import IDENTITY,evaluate,validate_points
 COLORS=('#edf2fa','#ff6969','#64db91','#6fa8ff','#ffdf87','#ee8bd5','#b5a0ff','#ffad62','#56ded8')
 class CurveGraph(OutputCurveEditor):
+    histogram_color = None
+    colors = COLORS
+    caption = 'Level · RGB output histograms (log counts)' 
     def __init__(self):
         super().__init__();self.references=[IDENTITY]*9;self.active=0;self.histograms=None;self.input_histograms=None
     def paintEvent(self,event):
@@ -22,29 +26,29 @@ class CurveGraph(OutputCurveEditor):
                     for i in indices:
                         h=np.log1p(np.asarray(hist[i],dtype=float))/peak*.86
                         path=QPainterPath(self.position(0,0))
-                        for x,y in zip((np.arange(len(h))+.5)/len(h),h):path.lineTo(self.position(x,y))
+                        for x,y in zip((np.arange(len(h))+.5)/len(h),h):path.lineTo(self.position(x,signal_level(y,self.logarithmic)))
                         path.lineTo(self.position(1,0));path.closeSubpath()
                         if not reference:
-                            fill=QColor(COLORS[i]);fill.setAlpha(35);p.fillPath(path,fill)
-                        line=QColor(COLORS[i]);line.setAlpha(65 if reference else 190)
+                            fill=QColor(self.histogram_color or COLORS[i]);fill.setAlpha(35);p.fillPath(path,fill)
+                        line=QColor(self.histogram_color or COLORS[i]);line.setAlpha(65 if reference else 190)
                         p.setPen(QPen(line,.8 if reference else 1.2,Qt.PenStyle.DashLine if reference else Qt.PenStyle.SolidLine));p.drawPath(path)
         p.setPen(QPen(QColor('#2b3c50'),1))
-        for t in np.linspace(0,1,5):
+        for t in signal_level(np.linspace(0,1,5), self.logarithmic):
             p.drawLine(self.position(t,0),self.position(t,1));p.drawLine(self.position(0,t),self.position(1,t))
         p.setPen(QPen(QColor('#66768b'),1,Qt.PenStyle.DashLine));p.drawLine(self.position(0,0),self.position(1,1))
-        x=np.linspace(0,1,512)
+        x=signal_level(np.linspace(0,1,512), self.logarithmic)
         # Draw the selected curve last; all reference curves remain present.
-        for i in [i for i in range(9) if i!=self.active]+[self.active]:
+        for i in [i for i in range(len(self.references)) if i!=self.active]+[self.active]:
             points=self.points if i==self.active else self.references[i];y=evaluate(x,points)
             path=QPainterPath(self.position(x[0],y[0]))
             for a,b in zip(x[1:],y[1:]):path.lineTo(self.position(a,b))
-            color=QColor(COLORS[i]);color.setAlpha(255 if i==self.active else 145)
+            color=QColor(self.colors[i]);color.setAlpha(255 if i==self.active else 145)
             p.setPen(QPen(color,2.8 if i==self.active else 1.3));p.drawPath(path)
         p.restore()
         for k,(a,b) in enumerate(self.points):
-            p.setBrush(QColor('#ffffff' if k==self.selected else COLORS[self.active]));p.setPen(QPen(QColor('#152535'),1));p.drawEllipse(self.position(a,b),5.,5.)
+            p.setBrush(QColor('#ffffff' if k==self.selected else self.colors[self.active]));p.setPen(QPen(QColor('#152535'),1));p.drawEllipse(self.position(a,b),5.,5.)
         p.setPen(QColor('#c9d7e9'))
-        p.drawText(QRectF(r.left(),r.bottom()+8,r.width(),20),Qt.AlignmentFlag.AlignCenter,'Level · RGB output histograms (log counts)')
+        p.drawText(QRectF(r.left(),r.bottom()+8,r.width(),20),Qt.AlignmentFlag.AlignCenter,self.caption)
         p.drawText(QRectF(0,r.top(),38,20),Qt.AlignmentFlag.AlignCenter,'1.0');p.drawText(QRectF(0,r.bottom()-20,38,20),Qt.AlignmentFlag.AlignCenter,'0.0')
         if self.selected is not None:
             a,b=self.points[self.selected];p.drawText(QRectF(8,r.bottom()+32,self.width()-16,22),Qt.AlignmentFlag.AlignCenter,f'Input {a:.5f} → Output {b:.5f}')

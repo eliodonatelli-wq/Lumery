@@ -78,9 +78,11 @@ class Control(QWidget):
         layout=QHBoxLayout(self); layout.setContentsMargins(0,0,0,0);layout.setSpacing(5)
         self.slider=QSlider(Qt.Orientation.Horizontal); self.slider.setRange(0,10000)
         self.slider.setSingleStep(1);self.slider.setPageStep(100)
-        self.spin=CompactSpinBox(self.precise, english=english); self.spin.setRange(lo,hi)
-        self.spin.setDecimals(10 if self.precise else 3)
-        self.spin.setSingleStep(.05)
+        from ...slider_ui import PercentNumber
+        percent = name in ("asinh","highlights","color","background")
+        self.spin=PercentNumber() if percent else CompactSpinBox(self.precise, english=english); self.spin.setRange(lo,hi)
+        if not percent:self.spin.setDecimals(10 if self.precise else 3)
+        self.spin.setSingleStep(.01 if percent else .05)
         self.spin.setKeyboardTracking(False)
         layout.addWidget(self.slider,1);layout.addWidget(self.spin)
         self.fine_button=None
@@ -121,7 +123,7 @@ class Control(QWidget):
     def set(self,value):
         self.spin.setValue(value)
         if self.precise:self._range_changed()
-        self.spin._update_tooltip(self.spin.value())
+        if isinstance(self.spin, CompactSpinBox):self.spin._update_tooltip(self.spin.value())
     def value(self):return self.spin.value()
 
 class StretchDialog(QDialog):

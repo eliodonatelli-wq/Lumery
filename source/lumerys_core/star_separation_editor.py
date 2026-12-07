@@ -251,6 +251,9 @@ class StarSeparationEditor(InstrumentDialog):
         self.owner.pool.start(SeparationJob(self.event, self.events, operation))
 
     def start(self):
+        if self.owner.roi_button.isChecked():
+            self.status.setText('ROI runs a private separation. Turn off Use ROI to run on the full image.')
+            return
         try:
             state, ghs, integrated, upstream, module = self.current_input()
             settings = module['settings']

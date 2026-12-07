@@ -20,8 +20,6 @@ def validate(value=None):
         if not isinstance(given,dict) or set(given)-set(item):raise ValueError('Invalid signal curve')
         item.update(given);validate_points(item['points'])
         if type(item['bypass']) is not bool:raise ValueError('Invalid signal bypass')
-        # Zero stays zero: an offset here would create emission and break signed residuals.
-        if tuple(item['points'][0])!=(0.,0.) or tuple(item['points'][-1])!=(1.,1.):raise ValueError('Gas curves require anchored endpoints (0,0), (1,1)')
         item['points']=[list(p) for p in item['points']];result['channels'][name]=item
     return result
 

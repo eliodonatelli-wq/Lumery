@@ -1,4 +1,5 @@
 """Three CLAHE controls hosted by the common chain interface."""
+from lumerys_core.slider_ui import SliderReset
 from PyQt6.QtCore import Qt, QLocale
 from PyQt6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QDoubleSpinBox, QSlider, QCheckBox, QPushButton
 from .instrument_style import InstrumentDialog
@@ -26,6 +27,7 @@ class ClaheEditor(InstrumentDialog):
             row = QHBoxLayout(); row.addWidget(QLabel(label))
             slider = QSlider(Qt.Orientation.Horizontal); slider.setRange(round(low*10), round(high*10))
             spin = QDoubleSpinBox(); spin.setRange(low, high); spin.setDecimals(1); spin.setSingleStep(.1); spin.setSuffix(suffix)
+            SliderReset(slider, lambda s=spin, k=key: s.setValue(getattr(ClaheSettings(), k)))
             spin.setToolTip(tip); slider.setToolTip(tip)
             slider.valueChanged.connect(lambda value, s=spin: s.setValue(value/10))
             spin.valueChanged.connect(lambda value, s=slider: s.setValue(round(value*10)))

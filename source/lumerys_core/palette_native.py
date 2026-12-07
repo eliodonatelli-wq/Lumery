@@ -17,8 +17,8 @@ from . import response_profiles as profiles
 from . import profile_separation
 from .vendor.ghs.core import Settings as StretchSettings,analytic as stretch_analytic
 from .statistical_stretch import StatisticalSettings, process as statistical_process
-VERSION='1.7.0'
-COMPATIBLE_VERSIONS=('1.2.1','1.2.2','1.2.3','1.2.4','1.3.0','1.4.0','1.4.1','1.5.0','1.6.0',VERSION)
+VERSION='1.8.0'
+COMPATIBLE_VERSIONS=('1.2.1','1.2.2','1.2.3','1.2.4','1.3.0','1.4.0','1.4.1','1.5.0','1.6.0','1.7.0',VERSION)
 HOO=((1.,0.,0.),(0.,1.,0.),(0.,1.,0.))
 SHO=((0.,0.,1.),(1.,0.,0.),(0.,1.,0.))
 PERMUTATIONS=('HOO','SHO','HSO','HOS','SOH','OSH','OHS')
@@ -69,7 +69,9 @@ class NativePaletteSettings:
     alignment_confirmed:bool=False
     fits_nonlinear:bool=False
     gas_from:str=''
+    curve_amount:float=100.
     def __post_init__(self):
+        if not 0 <= self.curve_amount <= 100:raise ValueError('Curve amount must be within 0–100%.')
         if not isinstance(self.gas_from,str):raise ValueError('Invalid multichannel source reference')
         spectral.validate_method(self.extraction_method,self.extraction_setup_confirmed)
         object.__setattr__(self,'response_profile',profiles.validate_snapshot(self.response_profile))
@@ -122,7 +124,7 @@ class NativePaletteSettings:
             raise ValueError('Invalid sky reference rectangle')
         object.__setattr__(self,'sky_roi',roi)
     def nonlinear(self):
-        return self.stretch_active() or self.requires_nonlinear() or self.sii_softness>0 or any(c!=IDENTITY for c in self.gas_curves+self.rgb_curves) or self.protect
+        return self.stretch_active() or self.requires_nonlinear() or self.sii_softness>0 or (self.curve_amount>0 and any(c!=IDENTITY for c in self.gas_curves+self.rgb_curves)) or self.protect
     def requires_nonlinear(self):return self.palette in FORAXX
 
     def has_sii(self):
@@ -182,7 +184,7 @@ def acquire(image,s,channels=None,cancel=None):
     if (bool(np.any(np.asarray(s.matrix)[:,2])) if s.custom_matrix else 'S' in s.palette) and not has_sii:raise ValueError('Composition requires acquired/estimated SII or explicit synthetic SII')
     return gas
 
-def stretch_gases(gas,s,cancel=None,diagnostics=None):
+def stretch_gases(gas,s,cancel=None,diagnostics=None,full_statistics=None):
     """Post-synthesis, pre-curve stage. Never mutate acquired arrays.
 
     Zero strengths return the acquired stage exactly. Palette-specific sulfur
@@ -195,7 +197,8 @@ def stretch_gases(gas,s,cancel=None,diagnostics=None):
         method=s.gas_stretch_methods[i]
         if method=='statistical':
             settings=StatisticalSettings(target=s.gas_stat_target[i],sigma=s.gas_stat_sigma[i],no_black_clip=s.gas_stat_no_clip[i])
-            try:result[...,i],reference=statistical_process(result[...,i],settings,cancel)
+            full_ref=(full_statistics or {}).get(('Hα','OIII','SII')[i])
+            try:result[...,i],reference=statistical_process(result[...,i],settings,cancel,full_reference=full_ref)
             except ValueError as exc:raise ValueError(('Hα','OIII','SII')[i]+': '+str(exc)) from exc
             if diagnostics is not None:diagnostics[('Hα','OIII','SII')[i]]=reference
         elif method=='asinh' and strength:
@@ -204,30 +207,34 @@ def stretch_gases(gas,s,cancel=None,diagnostics=None):
     if not np.isfinite(result).all():raise ValueError('Gas stretch exceeds finite numeric range')
     return result
 
-def _foraxx_common_scale(channels,names):
+def _foraxx_common_scale(channels,names,reference=None):
     """Keep Foraxx inputs in [0,1] with one shared ceiling, never per-channel clipping."""
     ranges=[(float(channels[...,i].min()),float(channels[...,i].max())) for i in range(channels.shape[-1])]
     negative=[f'{name} {lo:.4g}…{hi:.4g}' for name,(lo,hi) in zip(names,ranges) if lo<0]
     if negative:
         raise ValueError('Foraxx channels must be non-negative after gas curves and gains: '+', '.join(negative)+'. Adjust the affected curve, gain, or fixed normalization.')
     ceiling=max(1.,max(hi for _,hi in ranges))
-    scale=1./ceiling
+    scale=reference.get("foraxx_common_scale",1./ceiling) if reference else 1./ceiling
     return channels*scale,scale,{name:[lo,hi] for name,(lo,hi) in zip(names,ranges)}
 
-def neutralize_sky(rgb, roi, strength):
+def neutralize_sky(rgb, roi, strength, reference=None):
     """Match ROI medians while anchoring white and protecting dark pixels."""
-    height, width = rgb.shape[:2]
-    x0, y0, x1, y1 = roi
-    # Normalized corners from the automatic search represent pixel edges.
-    # Remove floating-point roundoff before converting them back to indices.
-    top, bottom = round(y0 * height, 10), round(y1 * height, 10)
-    left, right = round(x0 * width, 10), round(x1 * width, 10)
-    row, col = min(int(top), height - 1), min(int(left), width - 1)
-    region = rgb[row:max(row + 1, int(np.ceil(bottom))),
-                 col:max(col + 1, int(np.ceil(right)))]
-    background = np.median(region, axis=(0, 1))
-    target = float(background.mean())
-    white = max(1., float(rgb.max()))
+    if reference and 'sky_white' in reference:
+        background=np.asarray(reference['sky_rgb'],dtype=rgb.dtype)
+        target,white=reference['neutral_level'],reference['sky_white']
+    else:
+        height, width = rgb.shape[:2]
+        x0, y0, x1, y1 = roi
+        # Normalized corners from the automatic search represent pixel edges.
+        # Remove floating-point roundoff before converting them back to indices.
+        top, bottom = round(y0 * height, 10), round(y1 * height, 10)
+        left, right = round(x0 * width, 10), round(x1 * width, 10)
+        row, col = min(int(top), height - 1), min(int(left), width - 1)
+        region = rgb[row:max(row + 1, int(np.ceil(bottom))),
+                     col:max(col + 1, int(np.ceil(right)))]
+        background = np.median(region, axis=(0, 1))
+        target = float(background.mean())
+        white = max(1., float(rgb.max()))
     diagnostics = dict(sky_rgb=background.tolist(), neutral_level=target,
                        sky_roi=list(roi), sky_white=white)
     if np.all(background == background[0]):
@@ -254,7 +261,7 @@ def neutralize_sky(rgb, roi, strength):
     return rgb + strength * (corrected - rgb), diagnostics
 
 
-def render(image,s,channels=None,cancel=None,*,prepared=None):
+def render(image,s,channels=None,cancel=None,*,prepared=None,reference=None):
     """Render a native ingress. Caller reduces the completed RGB for previews.
 
     A manually selected rectangle supplies the RGB sky reference. The method
@@ -264,7 +271,7 @@ def render(image,s,channels=None,cancel=None,*,prepared=None):
     gas_statistics={}
     if prepared is None:
         if s.source=='fits_channels':s.require_foraxx_state('linear')
-        gas=stretch_gases(acquire(image,s,channels,cancel),s,cancel,gas_statistics)
+        gas=stretch_gases(acquire(image,s,channels,cancel),s,cancel,gas_statistics,**({'full_statistics':reference.get('gas_statistics')} if reference else {}))
         planes=tuple(gas[...,i] for i in range(3))
     else:
         if s.custom_matrix or s.palette not in ('HOO', 'SHO', *FORAXX):
@@ -276,7 +283,26 @@ def render(image,s,channels=None,cancel=None,*,prepared=None):
         if len(planes)==2:
             planes=(*planes,np.zeros_like(planes[0]))
     mask=np.zeros(planes[0].shape,dtype=np.float64)
-    curved=np.stack([evaluate(plane,c) for plane,c in zip(planes,s.gas_curves)],-1)*np.asarray(s.gains)
+    def apply_curve(plane, points, *, gas_curve=False):
+        if s.curve_amount == 0:
+            return plane
+        mapped = evaluate(plane, points)
+        if gas_curve and s.palette in FORAXX and points[0][0] > 0:
+            # Preserve invalid signed ingress for the existing Foraxx validation.
+            below = (plane >= 0) & (plane < points[0][0])
+            mapped[below] = points[0][1]
+        return mapped if s.curve_amount == 100 else plane + (mapped-plane)*(s.curve_amount/100)
+
+    # A bounded regular sample supports both the histogram and the preview picker.
+    h,w = planes[0].shape
+    stride = max(1, int(np.ceil(max(h,w)/512)))
+    def sample(plane):
+        return np.array(plane[::stride,::stride], copy=True)
+    gas_available = (len(prepared.planes)==3 if prepared is not None else
+                     s.synthetic or ('SII' in channels if s.source=='fits_channels' else
+                     s.extraction_method=='matrix' and bool(np.any(s.extraction[2]))))
+    inputs = [sample(plane) if i<2 or gas_available else None for i,plane in enumerate(planes)]
+    curved=np.stack([apply_curve(plane,c,gas_curve=True) for plane,c in zip(planes,s.gas_curves)],-1)*np.asarray(s.gains)
     diagnostic={'extraction_method':s.extraction_method,'gas_stretch':s.gas_stretch,'gas_stretch_stage':'post_synthesis_pre_gas_curves'}
     diagnostic.update(gas_stretch_methods=s.gas_stretch_methods,gas_statistics=gas_statistics)
     if prepared is not None:
@@ -288,16 +314,16 @@ def render(image,s,channels=None,cancel=None,*,prepared=None):
         h,o=curved[...,0],curved[...,1]
         if s.palette=='Foraxx HOO':
             required=np.stack((h,o),-1)
-            required,common_scale,channel_ranges=_foraxx_common_scale(required,('Hα','OIII'))
+            required,common_scale,channel_ranges=_foraxx_common_scale(required,('Hα','OIII'),reference)
             h,o=required[...,0],required[...,1]
         elif synthetic_sii:
             sulfur=curved[...,2]
             required=np.stack((h,o,sulfur),-1)
-            required,common_scale,channel_ranges=_foraxx_common_scale(required,('Hα','OIII','SII sintetico'))
+            required,common_scale,channel_ranges=_foraxx_common_scale(required,('Hα','OIII','SII sintetico'),reference)
             h,o,sulfur=required[...,0],required[...,1],required[...,2]
         else:
             required=curved
-            required,common_scale,channel_ranges=_foraxx_common_scale(required,('Hα','OIII','SII'))
+            required,common_scale,channel_ranges=_foraxx_common_scale(required,('Hα','OIII','SII'),reference)
             h,o=required[...,0],required[...,1]
         diagnostic['foraxx_common_scale']=common_scale
         diagnostic['foraxx_input_ranges']=channel_ranges
@@ -319,14 +345,23 @@ def render(image,s,channels=None,cancel=None,*,prepared=None):
         h,w=rgb.shape[:2];x0,y0,x1,y1=s.sky_roi
         region=rgb[int(y0*h):max(int(np.ceil(y1*h)),int(y0*h)+1),int(x0*w):max(int(np.ceil(x1*w)),int(x0*w)+1)]
         if region.size:
-            background=np.median(region.reshape(-1,3),axis=0)
+            background=(np.asarray(reference['sky_rgb'],dtype=rgb.dtype) if reference and 'sky_rgb' in reference else np.median(region.reshape(-1,3),axis=0))
             neutral=float(np.mean(background));shift=(neutral-background)*s.protection
             rgb=rgb+shift
             mask.fill(s.protection)
             diagnostic.update(sky_rgb=background.tolist(),neutral_level=neutral,sky_shift=shift.tolist(),sky_roi=list(s.sky_roi))
-    rgb=np.stack([evaluate(rgb[...,i],c) for i,c in enumerate(s.rgb_curves)],-1)
+    inputs.extend(sample(rgb[...,i]) for i in range(3))
+    histograms = []
+    for index,(plane, points) in enumerate(zip(inputs, s.gas_curves+s.rgb_curves)):
+        if plane is None:
+            histograms.append(None)
+        else:
+            histograms.append(tuple(np.histogram(v,bins=256,range=(0,1))[0]
+                                    for v in (plane,apply_curve(plane,points,gas_curve=index<3))))
+    diagnostic.update(curve_inputs=inputs,curve_histograms=histograms,curve_stride=stride)
+    rgb=np.stack([apply_curve(rgb[...,i],c) for i,c in enumerate(s.rgb_curves)],-1)
     if s.protect and s.sky_roi and s.protection and s.sky_method == 'white_pivot':
-        rgb, sky = neutralize_sky(rgb, s.sky_roi, s.protection)
+        rgb, sky = neutralize_sky(rgb, s.sky_roi, s.protection,reference)
         mask.fill(s.protection)
         diagnostic.update(sky)
     if not np.isfinite(rgb).all():raise ValueError('Palette result exceeds finite numeric range')

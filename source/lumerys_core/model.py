@@ -83,6 +83,8 @@ class Pipeline:
         self.star_pairs={}
         self.syqon_results={}
         self.freeze_frames={}
+        self.stage_references={}
+        self.roi_references=None
         self.channel_frames={}
         self.freeze_proxies={}
         self.filament_cache=OrderedDict()
@@ -203,6 +205,26 @@ class Pipeline:
             for index, module in enumerate(modules)
         )
 
+    def reference_key(self,state,ghs,integrated,upstream,module):
+        settings=module['settings']
+        if module['kind']=='multichannel_stretch':
+            options=settings.source_key()
+        elif module['kind']=='background_neutralization':
+            options=settings.method,settings.roi
+        else:
+            options=settings
+        return (self.fingerprint,state,ghs if integrated else None,self._native_prefix(upstream),
+                self._external_input_signature(module,upstream),options)
+
+    def side_planes(self,settings,signature):
+        planes=native_load_inputs(settings,signature,self.channel_frames)
+        box=getattr(self,'roi_box',None)
+        if planes is None or box is None:return planes
+        x,y,r,b=box
+        if any(v.shape[:2]!=self.roi_full_shape for v in planes.values()):
+            raise ValueError('External gas geometry differs from the full image.')
+        return {k:v[y:b,x:r] for k,v in planes.items()}
+
     def compute_serial(self, state, input_settings, integrated_ghs, modules, divisor=4, cancel=None, progress=None, allow_partial=False):
         cancel = cancel or threading.Event()
         progress = progress or (lambda text: None)
@@ -242,7 +264,9 @@ class Pipeline:
             diagnostics[frozen['id']]=dict(frozen=True,stale=stale,shape=list(self.freeze_frames[settings.token].shape),bytes=self.freeze_frames[settings.token].nbytes)
             notes.append('Freeze: native pixels pinned; upstream skipped'+(' · upstream changed: update manually' if stale else ''))
         old=self.serial_caches_by_divisor.get(divisor,getattr(self,'serial_cache',[]));used=0
+        cold_enter = getattr(self, "cold_enter", None)
         for index,module in enumerate(modules[start:],start):
+            if cold_enter is not None: cold_enter(module)
             if cancel.is_set(): raise Cancelled()
             syqon_result = None
             if module['kind']=='syqon' and not module['bypass']:
@@ -344,7 +368,12 @@ class Pipeline:
                                 elif settings.path:
                                     source_key = (external_signature, native_shape[:2])
                                     if engine.get('stellar_key') != source_key:
-                                        stars = load_registered_rgb(settings.path, native_shape)
+                                        grid=module.get('roi_stellar_grid')
+                                        if grid:
+                                            shape,(left,top,right,bottom)=grid
+                                            stars=load_registered_rgb(settings.path,shape)[top:bottom,left:right]
+                                        else:
+                                            stars=load_registered_rgb(settings.path,native_shape)
                                         engine = dict(engine, stellar_key=source_key, stellar_data=stars)
                                     stars = engine['stellar_data']
                                     linear = settings.external_linear
@@ -438,7 +467,10 @@ class Pipeline:
                             if prepared is None or prepared[0]!=native_key:
                                 progress('GHS · preparing native ingress')
                                 native=current if divisor==1 else self.compute_serial(state,input_settings,integrated_ghs,modules[:index],1,cancel,progress)['output']
-                                analysis=ghs.analyze(native)
+                                analysis=(self.roi_references or {}).get(module['id'])
+                                if analysis is None:analysis=ghs.analyze(native)
+                                if self.roi_references is None:
+                                    self.stage_references[module['id']]=(self.reference_key(state,input_settings,integrated_ghs,modules[:index],module),analysis)
                                 rgb=ghs.process(native,ghs.build_curve(module['settings'],analysis),module['settings'])
                                 rgb.setflags(write=False)
                             else:rgb=prepared[1]
@@ -448,7 +480,15 @@ class Pipeline:
                             if not identity_ghs(module['settings']): next_state='nonlinear'
                     elif module['kind'] == 'background_neutralization':
                         if divisor == 1:
-                            output, diagnostic = process_background(current, module['settings'], cancel)
+                            if self.roi_references is None:
+                                output, diagnostic = process_background(current,module['settings'],cancel)
+                                self.stage_references[module['id']]=(self.reference_key(state,input_settings,integrated_ghs,modules[:index],module),diagnostic)
+                            else:
+                                ref=self.roi_references.get(module['id'])
+                                if ref and 'background' in ref:
+                                    output,diagnostic=process_background(current,module['settings'],cancel,reference=ref)
+                                else:
+                                    output,diagnostic=current,dict(message='Full sky reference unavailable; correction pending.')
                         else:
                             native = self.compute_serial(state, input_settings, integrated_ghs,
                                                          modules[:index+1], 1, cancel, progress)
@@ -467,9 +507,12 @@ class Pipeline:
                             if prepared is None or prepared[0]!=native_key:
                                 progress('Statistical Stretch · preparing native ingress')
                                 native=current if divisor==1 else self.compute_serial(state,input_settings,integrated_ghs,modules[:index],1,cancel,progress)['output']
-                                rgb,diagnostic=process_statistical(native,module['settings'],cancel)
+                                ref=(self.roi_references or {}).get(module['id'])
+                                rgb,diagnostic=process_statistical(native,module['settings'],cancel,**({'full_reference':ref} if ref else {}))
                                 rgb.setflags(write=False)
                             else:_,rgb,diagnostic=prepared
+                            if self.roi_references is None:
+                                self.stage_references[module['id']]=(self.reference_key(state,input_settings,integrated_ghs,modules[:index],module),diagnostic)
                             self.statistical_cache[module['id']]=(native_key,rgb,diagnostic)
                             while self.statistical_cache and buffer_bytes(self.statistical_cache)>self.cache_budget:
                                 self.statistical_cache.popitem(last=False)
@@ -547,14 +590,18 @@ class Pipeline:
                         work=cached[1] if cached is not None and cached[0]==scope else {}
                         native=current if divisor==1 else self.compute_serial(
                             state,input_settings,integrated_ghs,modules[:index],1,cancel,progress)['output']
+                        if self.roi_references is not None and module['id'] in self.roi_references:
+                            work['analysis']=self.roi_references[module['id']]
                         try:
                             rgb,gas_bundle,diagnostic=multichannel.render(native,settings,
-                                lambda:native_load_inputs(settings,external_signature,self.channel_frames),
+                                lambda:self.side_planes(settings,external_signature),
                                 work,module['id'],offset,current_state,cancel)
                         finally:
                             self.multichannel_cache[module['id']]=(scope,work)
                             while self.multichannel_cache and buffer_bytes(self.multichannel_cache)>self.cache_budget//2:
                                 self.multichannel_cache.popitem(last=False)
+                        if self.roi_references is None:
+                            self.stage_references[module['id']]=(self.reference_key(state,input_settings,integrated_ghs,modules[:index],module),work['analysis'])
                         output=reduce_image(rgb,divisor)
                         next_state='nonlinear'
                         note='Multichannel Stretch · native HOO/SHO and separate gases'
@@ -568,17 +615,22 @@ class Pipeline:
                         prepared=self.native_palette_cache.get(module['id'])
                         if prepared is None or prepared[0]!=native_key:
                             progress('Palette Studio · preparing native ingress')
+                            ref=self.roi_references.get(module['id']) if self.roi_references else None
+                            ref_args={'reference':ref} if ref else {}
                             if incoming is None:
                                 native=current if divisor==1 else self.compute_serial(state,input_settings,integrated_ghs,modules[:index],1,cancel,progress)['output']
-                                channels=native_load_inputs(module['settings'],external_signature,self.channel_frames)
-                                rgb,diagnostic=native_palette_render(native,module['settings'],channels,cancel)
+                                channels=self.side_planes(module['settings'],external_signature)
+                                rgb,diagnostic=native_palette_render(native,module['settings'],channels,cancel,**ref_args)
                             else:
-                                rgb,diagnostic=native_palette_render(None,module['settings'],cancel=cancel,prepared=incoming)
+                                rgb,diagnostic=native_palette_render(None,module['settings'],cancel=cancel,prepared=incoming,**ref_args)
                             rgb.setflags(write=False)
                             self.native_palette_cache[module['id']]=(native_key,rgb,diagnostic)
                             while len(self.native_palette_cache)>1 and buffer_bytes(self.native_palette_cache)>self.cache_budget:
                                 self.native_palette_cache.popitem(last=False)
                         else:_,rgb,diagnostic=prepared
+                        if self.roi_references is None:
+                            ref={k:diagnostic[k] for k in ('foraxx_common_scale','sky_rgb','sky_white','neutral_level','gas_statistics') if k in diagnostic}
+                            self.stage_references[module['id']]=(self.reference_key(state,input_settings,integrated_ghs,modules[:index],module),ref)
                         output=reduce_image(rgb,divisor)
                         if module['settings'].source=='fits_channels':next_state='nonlinear' if module['settings'].fits_nonlinear else 'linear'
                         if incoming is not None or module['settings'].nonlinear():next_state='nonlinear'
@@ -642,7 +694,10 @@ class Pipeline:
                             if prepared is None or prepared[0]!=reference_key:
                                 progress('Preparing native reference · compressor')
                                 native=current if divisor==1 else self.compute_serial(state,input_settings,integrated_ghs,modules[:index],1,cancel,progress)['output']
-                                reference=dynamics.reference_level(native)
+                                reference=(self.roi_references or {}).get(module['id'])
+                                if reference is None:reference=dynamics.reference_level(native)
+                                if self.roi_references is None:
+                                    self.stage_references[module['id']]=(self.reference_key(state,input_settings,integrated_ghs,modules[:index],module),reference)
                                 self.compressor_references[module['id']]=(reference_key,reference)
                             else:reference=prepared[1]
                         factor=float(np.sqrt((native_shape[0]/current.shape[0])*(native_shape[1]/current.shape[1])))

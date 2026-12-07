@@ -1,4 +1,5 @@
 """Curve controls sharing AstroChain's preview and scheduling."""
+from .curve_scale import scale_selector
 from .instrument_style import InstrumentDialog
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QComboBox,QLabel,QCheckBox,QDoubleSpinBox,QPushButton
@@ -15,6 +16,7 @@ class CurveEditor(InstrumentDialog):
         self.bypass=QCheckBox('Bypass');self.bypass.toggled.connect(owner.schedule);root.addWidget(self.bypass)
         self.mode=QComboBox();self.mode.addItems(MODES);root.addWidget(self.mode)
         self.curve=CurveGraph();self.curve.axis_label="Input";self.curve.setMinimumSize(400,320);root.addWidget(self.curve,1)
+        self.scale = scale_selector(self.curve);root.addWidget(self.scale)
         legend=QLabel(' · '.join('<span style="color:'+color+'">'+name+'</span>' for name,color in zip(MODES,COLORS)))
         legend.setWordWrap(True);root.addWidget(legend)
         self.hist_note=QLabel('Input histogram: waiting for shared preview');root.addWidget(self.hist_note)
