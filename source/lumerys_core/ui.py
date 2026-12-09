@@ -748,7 +748,7 @@ class ChainDialog(InstrumentDialog):
         self.schedule()
     def open_inspector(self,key):
         editor=self.input_editor if key=='input' else self.output_editor if key=='output' else self.editors.get(key)
-        if editor is None:return
+        if editor is None or getattr(editor,'studio_handoff',False):return
         if key in self.kinds and self.kinds[key]=='separate_stars' and self.roi_button.isChecked():
             self.status.setText('ROI runs separation privately. Turn off Use ROI to open the full-frame separation panel.')
             return

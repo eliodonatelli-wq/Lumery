@@ -39,6 +39,10 @@ class RegionJob(QRunnable):
             if point not in ('input','original'):
                 for index,m in enumerate(snap['modules']):
                     modules.append(m.copy())
+                    if not m['bypass'] and m['kind']=='syqon':
+                        from .syqon import STUDIO
+                        if m['settings'].model==STUDIO:
+                            raise ValueError('SyQon Studio · manual result requires the full image.')
                     needs_ref=m['kind'] in ('background_neutralization','multichannel_stretch','statistical','ghs') or (m['kind']=='compressor' and m.get('auto_reference',True))
                     if m['kind']=='palette_native':
                         settings=m['settings']

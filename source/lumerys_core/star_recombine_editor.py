@@ -77,7 +77,7 @@ class RecombineEditor(InstrumentDialog):
         self.stellar_frame = None
         self.setWindowTitle('Recombine Stars')
         form = QFormLayout(self)
-        self.path = QLineEdit(placeholderText='Use upstream Separate Stars')
+        self.path = QLineEdit(placeholderText='Use upstream stars (Separate Stars / SyQon Studio)')
         self.path.setReadOnly(True)
         form.addRow('Stellar source', self.path)
         browse = QPushButton('Choose registered RGB FITS…')
@@ -87,7 +87,7 @@ class RecombineEditor(InstrumentDialog):
         opened.setEnabled(callable(getattr(owner.host, 'documents', None)))
         opened.clicked.connect(self.choose_document)
         form.addRow(opened)
-        internal = QPushButton('Use upstream Separate Stars')
+        internal = QPushButton('Use upstream stars (Separate Stars / SyQon Studio)')
         internal.clicked.connect(self.use_internal)
         form.addRow(internal)
         self.external_linear = QCheckBox('External stellar layer is linear')
@@ -232,7 +232,9 @@ class RecombineEditor(InstrumentDialog):
     def update_diagnostics(self, diagnostic):
         if 'strength' in diagnostic:
             strength = diagnostic['strength']
-            self.status.setText(f'Applied stretch: {strength:.2f}')
+            source = diagnostic.get('stellar_source', '')
+            method = ' · Screen' if diagnostic.get('blend') == 'screen' else ''
+            self.status.setText((f'{source}{method} · ' if source else '') + f'Applied stretch: {strength:.2f}')
             if self.mode.currentData() == 'auto':
                 self.applied_auto = strength
         else:

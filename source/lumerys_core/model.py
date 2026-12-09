@@ -48,7 +48,7 @@ from lumerys_shared_masks.manual_mask import MaskDocument, Geometry
 from lumerys_shared_masks.chain_state import COMPATIBLE_VERSIONS as MASKS_COMPATIBLE_VERSIONS
 from lumerys_shared_masks.universal_mask import blend as blend_universal, resolve_bindings
 
-from .syqon import SyqonSettings, VERSION as SYQON_VERSION, valid_result
+from .syqon import SyqonSettings, VERSION as SYQON_VERSION, STUDIO as SYQON_STUDIO, valid_result
 
 MODULE_NAMES={"multichannel_stretch":"Multichannel Stretch","background_neutralization":"Background Neutralization","syqon":"SyQon","hdr_fusion":"HDR Fusion","masks":"Masks","recombine_stars":"Recombine Stars","separate_stars":"Separate Stars","stretch":"Stretch","statistical":"Statistical Stretch","clahe":"CLAHE","palette_native":"Palette Studio","freeze":"Freeze","curves":"Curves","ghs":"Adaptive GHS","eq":"Spatial Equalizer","compressor":"Multiband Compressor","parametric":"Astro Parametric Equalizer","filament":"Nebula Filament Enhancer","palette":"Nebula Palette","colors":"Nebula Colors & Tone"}
 
@@ -194,7 +194,7 @@ class Pipeline:
             if settings.path:
                 return stellar_file_signature(settings.path)
             return tuple((node['id'], node['settings'].token)
-                         for node in upstream if node['kind'] == 'separate_stars')
+                         for node in upstream if node['kind'] in ('separate_stars','syqon'))
         return ()
 
     def _native_prefix(self, modules):
@@ -272,7 +272,9 @@ class Pipeline:
             if module['kind']=='syqon' and not module['bypass']:
                 syqon_result=valid_result(self,state,input_settings,integrated_ghs,modules[:index],module)
                 if syqon_result is None:
-                    message='SyQon: Run is required for the current native input and settings, or enable Bypass.'
+                    message=('SyQon: Open SyQon Studio for the current input, or enable Bypass.'
+                             if module['settings'].model==SYQON_STUDIO else
+                             'SyQon: Run is required for the current native input and settings, or enable Bypass.')
                     if not allow_partial:raise ValueError(message)
                     return dict(base=base,output=current,stages=stages,states=states,output_state=current_state,
                                 notes=notes,diagnostics=diagnostics,processing_error=message,
@@ -357,6 +359,7 @@ class Pipeline:
                                 next_state = native['output_state']
                                 diagnostic = native['diagnostics'][module['id']]
                             else:
+                                blend, stellar_source = 'additive', 'Registered stellar layer'
                                 if settings.document_title:
                                     frame = module.get('stellar_frame')
                                     if frame is None:
@@ -371,20 +374,22 @@ class Pipeline:
                                         grid=module.get('roi_stellar_grid')
                                         if grid:
                                             shape,(left,top,right,bottom)=grid
-                                            stars=load_registered_rgb(settings.path,shape)[top:bottom,left:right]
+                                            stars, algo = load_registered_rgb(settings.path,shape,with_blend=True)
+                                            stars=stars[top:bottom,left:right]
                                         else:
-                                            stars=load_registered_rgb(settings.path,native_shape)
-                                        engine = dict(engine, stellar_key=source_key, stellar_data=stars)
+                                            stars, algo=load_registered_rgb(settings.path,native_shape,with_blend=True)
+                                        engine = dict(engine, stellar_key=source_key, stellar_data=stars, stellar_blend=algo)
                                     stars = engine['stellar_data']
+                                    blend = engine['stellar_blend']
                                     linear = settings.external_linear
                                 else:
-                                    stars, linear, source_key = internal_layer(
+                                    stars, linear, source_key, blend, stellar_source = internal_layer(
                                         self, state, input_settings, integrated_ghs,
                                         photographic_modules(modules[:index]), native_shape, offset)
                                 strength = 0.
                                 if settings.mode == 'manual':
                                     strength = settings.stretch
-                                elif settings.mode == 'auto' and linear:
+                                elif settings.mode == 'auto' and linear and blend == 'additive':
                                     if engine.get('stretch_key') != source_key:
                                         engine = dict(engine, stretch_key=source_key, strength=suggest_stretch(stars))
                                     strength = engine['strength']
@@ -401,10 +406,10 @@ class Pipeline:
                                         mask = engine['mask']
                                 output = compose(current, stars, strength, settings.intensity,
                                                  settings.protect, check_cancel, mask=mask,
-                                                 attenuation=settings.attenuation, saturation=settings.saturation)
+                                                 attenuation=settings.attenuation, saturation=settings.saturation, blend=blend)
                                 if settings.intensity and (strength or not linear or settings.protect):
                                     next_state = 'nonlinear'
-                                diagnostic = dict(strength=strength, mask=mask)
+                                diagnostic = dict(strength=strength, mask=mask, stellar_source=stellar_source, blend=blend)
                         except ValueError as exc:
                             if not allow_partial:
                                 raise
@@ -438,9 +443,9 @@ class Pipeline:
                                 # downstream photographic processing.
                                 diagnostic = dict(error=str(exc), mask_settings=settings)
                     elif module['kind']=='syqon':
-                        output=reduce_image(syqon_result.image,divisor)
+                        output=syqon_result.chain_pixels(reduce_image(syqon_result.image,divisor))
                         next_state=syqon_result.state
-                        note='SyQon · '+module['settings'].model+' · native cached result'
+                        note='SyQon · '+('Studio' if module['settings'].model==SYQON_STUDIO else module['settings'].model)+' · native cached result'
                     elif module['kind']=='freeze':
                         note='Freeze live · capture to pin a native image'
                     elif module['kind']=='stretch':

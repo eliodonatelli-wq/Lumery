@@ -2,11 +2,13 @@
 
 Lumerys provides an interactive astrophotography workflow with a shared processing engine, a PyQt6 interface and adapters for Astro Suite Pro and Siril.
 
-## Astro Suite Pro prerelease 0.11.0-rc7
+## Astro Suite Pro prerelease 0.11.0-rc9
 
-RC7 packages the tested DEV7 Luminance engine for Astro Suite Pro. The optional final luminance contrast affects the composed RGB. Direct Palette Studio input and mono exports use the prepared gas planes.
+[Download Lumerys RC9 for Astro Suite Pro](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc9).
 
-Build from this checkout with `python3 tools/build_rc7.py releases/rc7`. Extract the `lumerys_rc7` folder from `Lumerys_0.11.0-rc7_AstroSuite.zip` into the Astro Suite user scripts folder, reload scripts, and select **Environments → Lumerys RC7**. This candidate targets Astro Suite Pro only.
+Extract the `lumerys_rc9` folder into the Astro Suite user scripts folder, reload scripts, then select **Environments → Lumerys RC9**. This candidate targets Astro Suite Pro only. Build it with `python3 tools/build_rc9.py releases/rc9`.
+
+In the SyQon node, confirm **INPUT state**, select **Open SyQon Studio**, and choose **Done** in Studio to return the image. Studio must be installed separately. The SyQon inspector hides while Studio runs. The graph can reuse the Stars Only layer returned by SyQon; signed linear Studio output is shifted into the working range without modifying the original FITS or the separate stars layer.
 
 ## Previous release 0.11.0-rc2
 

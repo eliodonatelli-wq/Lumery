@@ -65,8 +65,18 @@ def rebuild(previous, snapshot, backends, cancel, progress, *, region=None):
                 else:
                     stamp = freeze.signature(pipeline,*args,upstream)
                     recipe = settings.recipe()
-                    image = syqon.run(pixels,recipe,state,backends[key],cancel,progress)
-                    result = syqon.SyqonResult.capture(image,stamp,recipe,state,offset)
+                    if recipe.model == syqon.STUDIO:
+                        if region is not None:
+                            raise ValueError('The manual Studio result requires the full image.')
+                        original = previous.syqon_results.get(key)
+                        if (original is None or original.recipe != recipe or original.token != settings.token
+                                or original.input_state != state or original.offset != tuple(offset)
+                                or original.native_input != syqon.image_digest(pixels)):
+                            raise ValueError('Open SyQon Studio again: its input changed or its session result is unavailable.')
+                        result = replace(original, stamp=stamp)
+                    else:
+                        image = syqon.run(pixels,recipe,state,backends[key],cancel,progress,collect_stars=True)
+                        result = syqon.SyqonResult.capture(image,stamp,recipe,state,offset,native_input=pixels)
                     pipeline.syqon_results[key] = result
                 updated = replace(settings,token=result.token)
             else:

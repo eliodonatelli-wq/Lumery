@@ -49,8 +49,9 @@ def suggest_stretch(stars):
 
 
 def compose(nebula, stars, strength, intensity=1., protect=True, check_cancel=lambda: None, *,
-            mask=None, attenuation=0., saturation=0.):
+            mask=None, attenuation=0., saturation=0., blend="additive"):
     """Apply a common gain and soft headroom limit without mutating either input."""
+    if blend not in ('additive','screen'):raise ValueError('Unsupported stellar blend.')
     if nebula.shape[:2] != stars.shape[:2]:
         raise ValueError('Stellar and starless pixel grids differ.')
     if intensity == 0:
@@ -81,6 +82,10 @@ def compose(nebula, stars, strength, intensity=1., protect=True, check_cancel=la
                 base = base[..., None]
             if delta.ndim == 2:
                 delta = delta[..., None]
+        if blend == 'screen':
+            # Screen's n + s - n*s. Keep existing out-of-range background pixels
+            # untouched and apply stellar controls to the layer, not the background.
+            delta = delta * (1 - np.clip(base,0,1))
         if protect:
             margin = np.maximum(0, np.where(delta >= 0, 1 - base, base))
             ratio = np.full(np.broadcast_shapes(delta.shape, margin.shape), np.inf, dtype=result.dtype)
@@ -89,10 +94,10 @@ def compose(nebula, stars, strength, intensity=1., protect=True, check_cancel=la
                 ratio = ratio.min(axis=-1, keepdims=True)
             # Identity below 75% of the available headroom, with a smooth shoulder.
             scale = np.ones_like(ratio)
-            knee = ratio < 4 / 3
+            knee = ratio < (1 if blend == 'screen' else 4 / 3)
             # y = 1 - 0.25 / (1 + 4 * (x - 0.75)), with cap = 1 / x.
             cap = ratio[knee]
-            scale[knee] = cap * (1 - cap / (16 - 8 * cap))
+            scale[knee] = cap if blend == 'screen' else cap * (1 - cap / (16 - 8 * cap))
             delta *= scale
         if saturation and delta.ndim == 3 and stars.ndim == 3:
             # Change chroma around the signed stellar luminance. Work after the
