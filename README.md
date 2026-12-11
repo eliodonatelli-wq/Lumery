@@ -6,14 +6,14 @@ Lumerys provides an interactive astrophotography workflow with a shared processi
 
 | Application | Download | Installation |
 | --- | --- | --- |
-| Astro Suite Pro | [RC9 prerelease](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc9) | Extract the `lumerys_rc9` folder into the Astro Suite Pro user scripts folder, reload scripts, and choose **Environments → Lumerys RC9**. |
+| Astro Suite Pro | [RC10 prerelease](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc10) | Extract the `lumerys_rc10` folder into the Astro Suite Pro user scripts folder, reload scripts, and choose **Environments → Lumerys RC10**. |
 | Siril | [RC2 download](https://github.com/eliodonatelli-wq/Lumery/releases/download/v0.11.0-rc2/Lumerys_0.11.0-rc2_Siril.zip) | Extract `Lumerys_Siril.py` and `_lumerys_shared_lib.zip` into a configured Siril scripts folder, run `reloadscripts`, open an image and choose **Scripts → Python Scripts → Scripts → Lumerys_Siril.py**. |
 
-RC9 is for Astro Suite Pro only. For Siril, use RC2. [RC2 release notes and verification manifest](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc2).
+RC10 is for Astro Suite Pro only. It adds Filament Enhancer with three independently adjustable wavelet bands and a Global Mix, plus an alphabetized module menu and starter workflows for Broadband RGB and Dual Band HOO. For Siril, use RC2. [RC2 release notes and verification manifest](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc2).
 
 ## User manuals
 
-**Astro Suite Pro, earlier RC7 manuals** (not updated for RC9)
+**Astro Suite Pro, earlier RC7 manuals** (not updated for RC10)
 
 - [Manuale utente in italiano (PDF)](https://github.com/eliodonatelli-wq/Lumery/releases/download/v0.11.0-rc7/Lumerys_Manuale_IT_0.11.0-rc7.pdf)
 - [English user manual (PDF)](https://github.com/eliodonatelli-wq/Lumery/releases/download/v0.11.0-rc7/Lumerys_User_Manual_EN_0.11.0-rc7.pdf)
@@ -45,7 +45,7 @@ Windows validation, full cancellation testing and broader numerical coverage rem
 
 ## Development
 
-The default branch contains the shared source and build instructions for the RC2 host packages. See the [RC9 tag](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc9) for the Astro Suite Pro RC9 source and release.
+The default branch contains the shared source and build instructions for the RC2 host packages. See the [RC10 tag](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc10) for the Astro Suite Pro RC10 source and release.
 
 - `source/lumerys_core` contains the shared pipeline and Qt interface.
 - `source/lumerys_shared_masks` contains the shared mask components.
