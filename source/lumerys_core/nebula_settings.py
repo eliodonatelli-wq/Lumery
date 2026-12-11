@@ -34,12 +34,48 @@ class PaletteSettings:
     def values(self):return json.loads(self.data)
 
 from .vendor.nebula import mixer
+import math
+
+def _number(value, lo, hi):
+    if (type(value) not in (int, float) or not math.isfinite(value)
+            or not lo <= value <= hi):
+        raise ValueError('Invalid chromatic adjustment')
+    return float(value)
+
+def _rgb(value):
+    if not isinstance(value, (list, tuple)) or len(value) != 3:
+        raise ValueError('Invalid RGB swatch')
+    return [_number(v, 0, 1) for v in value]
+
+def chromatic_defaults():
+    return dict(reference='original', temperature=0., tint=0., source=None,
+                target=[1., .5, 0.], left=24., right=24., intensity=0.)
+
+def validate_chromatic(incoming):
+    result = chromatic_defaults()
+    if not isinstance(incoming, dict) or set(incoming) - set(result):
+        raise ValueError('Invalid chromatic settings')
+    result.update(incoming)
+    if result['reference'] not in ('original', 'modified'):
+        raise ValueError('Invalid color reference')
+    for key, lo, hi in (('temperature', -100, 100), ('tint', -100, 100),
+                        ('left', 1, 179), ('right', 1, 179), ('intensity', 0, 100)):
+        result[key] = _number(result[key], lo, hi)
+    result['target'] = _rgb(result['target'])
+    if result['source'] is not None:
+        result['source'] = _rgb(result['source'])
+    return result
 @dataclass(frozen=True)
 class ColorSettings:
     data:str=canonical(mixer.DEFAULT_PRESETS['No changes'])
     def __post_init__(self):
         if not isinstance(self.data,str):raise ValueError('Invalid Colors parameters')
         values=json.loads(self.data)
-        if not isinstance(values,dict) or set(values)!={'tone','color','primary'}:raise ValueError('Invalid Colors sections')
-        object.__setattr__(self,'data',canonical(mixer._validate_presets({'state':values})['state']))
+        if not isinstance(values,dict):raise ValueError('Invalid Colors sections')
+        chromatic = validate_chromatic(values.pop('chromatic', {}))
+        if set(values)!={'tone','color','primary'}:raise ValueError('Invalid Colors sections')
+        cleaned = mixer._validate_presets({'state':values})['state']
+        if chromatic != chromatic_defaults():
+            cleaned['chromatic'] = chromatic
+        object.__setattr__(self,'data',canonical(cleaned))
     def values(self):return json.loads(self.data)

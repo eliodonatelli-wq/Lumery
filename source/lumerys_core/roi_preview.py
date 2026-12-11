@@ -48,6 +48,17 @@ class RegionJob(QRunnable):
                         settings=m['settings']
                         needs_ref=(settings.palette.startswith('Foraxx') or bool(settings.protect and settings.sky_roi)
                                    or 'statistical' in settings.gas_stretch_methods)
+                    if m['kind']=='colors' and not m['bypass']:
+                        from .color_runtime import native_range
+                        key=self.full.reference_key(snap['state'],snap['ghs'],snap['integrated'],modules[:-1],m)
+                        cached=self.full.stage_references.get(m['id'])
+                        if not cached or cached[0]!=key:
+                            native=self.full.compute_serial(snap['state'],snap['ghs'],snap['integrated'],
+                                modules[:-1],1,self.cancel,lambda _message:None)['output']
+                            cached=(key,native_range(native))
+                            self.full.stage_references[m['id']]=cached
+                        refs[m['id']]=cached[1]
+                        stamps.append((m['id'],id(cached[1])))
                     if not m['bypass'] and needs_ref:
                         key=self.full.reference_key(snap['state'],snap['ghs'],snap['integrated'],modules[:-1],m)
                         cached=self.full.stage_references.get(m['id'])
@@ -105,8 +116,15 @@ class RegionJob(QRunnable):
             _,_,result=rebuild(self.full,dict(snap,modules=modules),snap.get('backends',{}),
                                self.cancel,lambda message:None,region=region)
             raw=result['output']
+            pick_data=None
+            origin=result['offset']
+            if snap.get('color_pick'):
+                from .color_runtime import pick_reference
+                raw,state,_,origin=pick_reference(result,modules,snap['color_pick'],refs.get(snap['color_pick']))
+                pick_data=(raw,(x+origin[0],y+origin[1]))
+            else:state=result['output_state']
             mapped=raw
-            if snap['display_auto'] and result['output_state']=='linear':
+            if snap['display_auto'] and state=='linear':
                 settings=self.full.display_settings
                 mapped=ghs.process(raw,ghs.build_curve(settings,self.full.analysis),settings)
             pixels=np.clip(mapped,0,1)
@@ -115,7 +133,7 @@ class RegionJob(QRunnable):
                 rgb=mapped if mapped.ndim==3 else mapped[...,None]
                 pixels[np.any(rgb<0,axis=-1)]=(0,1,1)
                 pixels[np.any(rgb>1,axis=-1)]=(1,1,0)
-            data=dict(region=region,offset=result['offset'],pixels=np.ascontiguousarray(np.rint(pixels*255),dtype=np.uint8),
+            data=dict(region=region,offset=origin,color_pick=pick_data,pixels=np.ascontiguousarray(np.rint(pixels*255),dtype=np.uint8),
                       warnings=warnings,diagnostics=result['diagnostics'])
         except Cancelled:
             data={}

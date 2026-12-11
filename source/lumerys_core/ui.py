@@ -131,9 +131,14 @@ class Job(QRunnable):
                 if (native_composite or self.rebuilt is not None) and not self.s.get('stretch_view') and self.s['divisor'] != 1:
                     from .model import reduce_image
                     raw = reduce_image(raw, self.s['divisor'])
+                pick_shape=None
+                if self.s.get('color_pick'):
+                    from .color_runtime import pick_reference
+                    raw,state,pick_shape,_=pick_reference(payload,modules,self.s['color_pick'])
+                    result['solo_label']='Click to sample the color reference'
                 mapped,applied=self.pipeline.visualize(raw,state,self.s.get('display_auto',True) and not payload.get('sky_direct_display',False))
                 shape=(self.pipeline.source.shape if key in ('input','original') else payload['geometries'].get(key,payload['native_shape']))
-                result.update(view_raw=raw,view_mapped=mapped,view_state=state,display_applied=applied,view_shape=shape)
+                result.update(view_raw=raw,view_mapped=mapped,view_state=state,display_applied=applied,view_shape=pick_shape or shape)
             if self.s.get('sky_search'):
                 from .sky_rectangle import find_sky_rectangle
                 result['sky_roi']=find_sky_rectangle(out,self.cancel)
@@ -456,6 +461,8 @@ class ChainDialog(InstrumentDialog):
 
     def arm_sky_picker(self,editor,enabled):
         if enabled:
+            active=getattr(self,'color_picker',None)
+            if active is not None:active.pick_button.setChecked(False)
             picker=getattr(self,'stretch_picker',None)
             if picker is not None:picker.pick.setChecked(False)
             if self.busy:
@@ -567,6 +574,9 @@ class ChainDialog(InstrumentDialog):
             snap=self.snapshot()
             validate_path(snap)
             snap['backends']=self.graph_backends(snap)
+            chromatic=getattr(self,'color_picker',None)
+            if chromatic is not None:
+                snap['color_pick']=snap['preview_point']=chromatic.pick_key
         except ValueError as exc:
             self.roi_fallback(str(exc));return
         self.timer.stop()
@@ -592,6 +602,7 @@ class ChainDialog(InstrumentDialog):
                 self.roi_label.setText('ROI · '+data.get('error','Calculation cancelled.'))
                 return
             self.roi_pipeline=data['region']
+            self.roi_color_pick=(revision,snap.get('color_pick'),data['color_pick']) if data.get('color_pick') else None
             pixels=data['pixels']
             h,w=pixels.shape[:2]
             image=QImage(pixels.data,w,h,pixels.strides[0],QImage.Format.Format_RGB888)
@@ -635,6 +646,8 @@ class ChainDialog(InstrumentDialog):
             self.status.setText("Turn off Use ROI to sample the full preview.")
             return
         if enabled:
+            active=getattr(self,'color_picker',None)
+            if active is not None:active.pick_button.setChecked(False)
             picker=getattr(self,'stretch_picker',None)
             if picker is not None:picker.pick.setChecked(False)
             if getattr(self,'sky_picker',None) is not None:self.sky_picker.sky_pick.setChecked(False)
@@ -655,6 +668,8 @@ class ChainDialog(InstrumentDialog):
                 self.view.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
                 self.schedule()
             return
+        active=getattr(self,'color_picker',None)
+        if active is not None:active.pick_button.setChecked(False)
         point = self.point.findData(editor.key)
         if point < 0:
             editor.pick.setChecked(False)
@@ -699,7 +714,67 @@ class ChainDialog(InstrumentDialog):
         editor.pick.setChecked(False)
         self.status.setText(f'Pass {index + 1} · symmetry {value:.8g}')
 
+    def arm_color_picker(self,editor,enabled):
+        if not enabled:
+            if getattr(self,'color_picker',None) is editor:
+                self.color_picker=None
+                self.roi_color_pick=None
+                self.view.curve_pick_mode=False
+                self.view.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+                self.schedule()
+            return
+        key=next((k for k,e in self.editors.items() if e is editor),None)
+        if key is None or self.point.findData(key)<0:
+            editor.pick_button.setChecked(False)
+            self.status.setText('Connect Colors to INPUT before sampling.')
+            return
+        if self.roi_button.isChecked() and self.roi_box is None:
+            editor.pick_button.setChecked(False)
+            self.status.setText('Draw the ROI before sampling.')
+            return
+        for other,button in ((getattr(self,'color_picker',None),'pick_button'),
+                             (self.curve_picker,'pick_button'),
+                             (getattr(self,'stretch_picker',None),'pick'),
+                             (getattr(self,'sky_picker',None),'sky_pick')):
+            if other is not None and other is not editor:getattr(other,button).setChecked(False)
+        self.color_picker=editor
+        editor.pick_key=key
+        self.view.curve_pick_mode=True
+        self.view.viewport().setCursor(Qt.CursorShape.CrossCursor)
+        self.schedule()
+        self.status.setText('Click the preview to sample a source color.')
+
+    def pick_color_point(self,editor,x,y):
+        if self.busy or self.pending:
+            self.status.setText('Wait for the current color reference preview.')
+            return
+        if self.roi_button.isChecked():
+            saved=getattr(self,'roi_color_pick',None)
+            if saved is None or saved[:2]!=(self.revision,editor.pick_key):return
+            pixels,(ox,oy)=saved[2]
+            col,row=int(x-ox),int(y-oy)
+        else:
+            p=self.displayed
+            if (not p or p['snapshot'].get('revision')!=self.revision or
+                    p['snapshot'].get('color_pick')!=editor.pick_key or p.get('processing_error')):
+                self.status.setText('Wait for the current color reference preview.')
+                return
+            pixels=p['view_raw']
+            h,w=p['view_shape'][:2]
+            col,row=int(x*pixels.shape[1]/w),int(y*pixels.shape[0]/h)
+        if not (0<=row<pixels.shape[0] and 0<=col<pixels.shape[1]):return
+        pixel=pixels[row,col]
+        if float(pixel.max()-pixel.min())<=max(float(pixel.max()),1e-6)*.01:
+            self.status.setText('Choose a color with visible saturation.')
+            return
+        editor.pick_button.setChecked(False)
+        editor.set_source(pixel)
+
     def pick_curve_point(self,x,y):
+        color=getattr(self,'color_picker',None)
+        if color is not None:
+            self.pick_color_point(color,x,y)
+            return
         picker = getattr(self, 'stretch_picker', None)
         if picker is not None:
             self.pick_stretch_point(picker, x, y)
@@ -1057,6 +1132,10 @@ class ChainDialog(InstrumentDialog):
         except ValueError as exc:
             self.pending=False;self.show_error(str(exc));return
         if not render:
+            chromatic=getattr(self,'color_picker',None)
+            if chromatic is not None:
+                snapshot['color_pick']=snapshot['preview_point']=chromatic.pick_key
+                snapshot['divisor']=1
             picker = getattr(self, 'stretch_picker', None)
             mask_editor = getattr(self, 'stretch_mask_editor', None)
             preview_editor = picker or mask_editor

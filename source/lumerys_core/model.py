@@ -19,7 +19,7 @@ from .filament_settings import FilamentSettings
 from . import filament_wavelet
 from .filament_runtime import CachedFilamentPipeline
 from .nebula_settings import PaletteSettings,ColorSettings
-from .color_runtime import process as process_colors
+from .color_runtime import process as process_colors, native_range as color_native_range
 from .foraxx import is_foraxx,VERSION as FORAXX_VERSION
 from . import nebula_processing
 from .sky_background import active as sky_active, VERSION as SKY_VERSION
@@ -210,6 +210,8 @@ class Pipeline:
         settings=module['settings']
         if module['kind']=='multichannel_stretch':
             options=settings.source_key()
+        elif module['kind']=='colors':
+            options=None
         elif module['kind']=='background_neutralization':
             options=settings.method,settings.roi
         else:
@@ -661,7 +663,25 @@ class Pipeline:
                         note='Nebula Palette: data mapped to RGB 0–1 with a shared offset/divisor; no stretch. Synthetic SII.'
                     elif module['kind']=='colors':
                         values=module['settings'].values()
-                        output=process_colors(current,values,engine)
+                        ref_key=self.reference_key(state,input_settings,integrated_ghs,modules[:index],module)
+                        ref=(self.roi_references or {}).get(module['id'])
+                        if ref is None and (divisor == 1 or 'chromatic' in values):
+                            cached=self.stage_references.get(module['id'])
+                            if cached and cached[0]==ref_key:
+                                ref=cached[1]
+                            else:
+                                native=current if divisor == 1 else self.compute_serial(
+                                    state,input_settings,integrated_ghs,modules[:index],1,cancel,progress)['output']
+                                ref=color_native_range(native)
+                                if self.roi_references is None:
+                                    self.stage_references[module['id']]=(ref_key,ref)
+                        # No change to legacy preview normalization.
+                        if 'chromatic' not in values and self.roi_references is None:
+                            ref=None
+                        def check_colors():
+                            if cancel.is_set():raise Cancelled()
+                        output=process_colors(current,values,engine,working_range=ref,check=check_colors)
+                        diagnostic={'color_range':ref}
                         if any(values['tone'].get(k,0)!=0 for k in ('highlights','shadows','whites','blacks')):next_state='nonlinear'
                     elif module['kind']=='filament_wavelet':
                         settings=module['settings']
@@ -804,7 +824,7 @@ class Pipeline:
             geometries[module['id']]=native_shape
             offsets[module['id']]=offset
             if record['note']:notes.append(record['note'])
-            if module['kind'] in ('stretch','statistical','parametric','filament','filament_wavelet','palette','palette_native','multichannel_stretch','curves','recombine_stars','masks','background_neutralization'):
+            if module['kind'] in ('stretch','statistical','parametric','filament','filament_wavelet','palette','palette_native','multichannel_stretch','curves','recombine_stars','masks','background_neutralization','colors'):
                 diagnostics[module['id']]=dict(record.get('diagnostic',{}),result_cached=result_cached)
                 if result_cached:diagnostics[module['id']]['elapsed']=0.
             if module['kind']=='compressor':
@@ -898,7 +918,8 @@ class Pipeline:
         if any(m['kind']=='hdr_fusion' for m in snapshot['modules']):data['versions']['hdr_fusion']=HDR_FUSION_VERSION
         if any(m['kind']=='clahe' for m in snapshot['modules']):data['versions']['clahe']=CLAHE_VERSION
         if any(m['kind']=='curves' for m in snapshot['modules']):data['versions']['curves']=CURVES_VERSION
-        if any(m['kind']=='colors' for m in snapshot['modules']):data['versions']['colors']='12.4'
+        if any(m['kind']=='colors' for m in snapshot['modules']):
+            data['versions']['colors']='12.5' if any(m['kind']=='colors' and 'chromatic' in m['settings'].values() for m in snapshot['modules']) else '12.4'
         if any(m['kind']=='filament_wavelet' for m in snapshot['modules']):data['versions']['filament_wavelet']=filament_wavelet.VERSION
         if any(m['kind']=='filament' for m in snapshot['modules']):data['versions']['filament']='0.6.0-trial-b6'
         if any(m['kind']=='parametric' for m in snapshot['modules']):data['versions']['parametric']='0.2.2'
@@ -923,6 +944,7 @@ class Pipeline:
         if data['source']['sha256']!=self.fingerprint:raise ValueError('Select the same original image as the project.')
         supported=dict(background_neutralization=BACKGROUND_VERSION,syqon=SYQON_VERSION,hdr_fusion=HDR_FUSION_VERSION,masks=MASKS_VERSION,recombine_stars=RECOMBINE_VERSION,separate_stars=STAR_VERSION,stretch=STRETCH_VERSION,statistical=STATISTICAL_VERSION,clahe=CLAHE_VERSION,palette_native=NATIVE_PALETTE_VERSION,freeze=FREEZE_VERSION,curves=CURVES_VERSION,ghs='0.4.1',spatial='0.1.2',compressor='0.2.2',parametric='0.2.2',filament_wavelet=filament_wavelet.VERSION,filament='0.6.0-trial-b6',palette='9.7-nebula-0.6.8',colors='12.4',foraxx=FORAXX_VERSION,sky=SKY_VERSION)
         def version_supported(kind,version):
+            if kind=='colors':return version in ('12.4','12.5')
             if kind=='multichannel_stretch':return version==multichannel.VERSION
             if kind=='filament_wavelet':return version in filament_wavelet.COMPATIBLE_VERSIONS
             if kind == 'background_neutralization':return version in ('0.1.0', BACKGROUND_VERSION)
@@ -1001,7 +1023,8 @@ class Pipeline:
             if m['kind']=='parametric' and data['versions'].get('parametric')!='0.2.2':raise ValueError('Incompatible Parametric Equalizer version')
             if m['kind']=='filament_wavelet' and data['versions'].get('filament_wavelet') not in filament_wavelet.COMPATIBLE_VERSIONS:raise ValueError('Incompatible Filament Enhancer version')
             if m['kind']=='filament' and data['versions'].get('filament')!='0.6.0-trial-b6':raise ValueError('Incompatible Nebula Filament version')
-            if m['kind'] in ('palette','colors') and data['versions'].get(m['kind'])!=supported[m['kind']]:raise ValueError('Incompatible Nebula version')
+            if m['kind']=='palette' and data['versions'].get('palette')!=supported['palette']:raise ValueError('Incompatible Nebula Palette version')
+            if m['kind']=='colors' and data['versions'].get('colors') not in ('12.4','12.5'):raise ValueError('Incompatible Nebula Colors version')
             ids.add(m['id']);node=dict(m);node['settings']=parse(m['kind'],m['settings'])
             if m['kind']=='palette_native' and 'statistical' in node['settings'].gas_stretch_methods and data['versions'].get('statistical')!=STATISTICAL_VERSION:raise ValueError('Incompatible gas Statistical Stretch version')
             if ((node['settings'].extraction_method if m['kind']=='palette_native' else node['settings'].values()['extraction_method'] if m['kind']=='palette' else 'matrix')==spectral.METHOD and data['versions'].get('spectral_extraction')!=spectral.VERSION):raise ValueError('Incompatible experimental extraction version')
