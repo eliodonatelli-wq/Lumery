@@ -16,6 +16,7 @@ from .vendor.dynamics import core as dynamics
 from .vendor.dynamics import analysis as dynamics_analysis
 from .vendor.filament.passes import PassPipeline
 from .filament_settings import FilamentSettings
+from . import filament_wavelet
 from .filament_runtime import CachedFilamentPipeline
 from .nebula_settings import PaletteSettings,ColorSettings
 from .color_runtime import process as process_colors
@@ -50,7 +51,7 @@ from lumerys_shared_masks.universal_mask import blend as blend_universal, resolv
 
 from .syqon import SyqonSettings, VERSION as SYQON_VERSION, STUDIO as SYQON_STUDIO, valid_result
 
-MODULE_NAMES={"multichannel_stretch":"Multichannel Stretch","background_neutralization":"Background Neutralization","syqon":"SyQon","hdr_fusion":"HDR Fusion","masks":"Masks","recombine_stars":"Recombine Stars","separate_stars":"Separate Stars","stretch":"Stretch","statistical":"Statistical Stretch","clahe":"CLAHE","palette_native":"Palette Studio","freeze":"Freeze","curves":"Curves","ghs":"Adaptive GHS","eq":"Spatial Equalizer","compressor":"Multiband Compressor","parametric":"Astro Parametric Equalizer","filament":"Nebula Filament Enhancer","palette":"Nebula Palette","colors":"Nebula Colors & Tone"}
+MODULE_NAMES={"multichannel_stretch":"Multichannel Stretch","background_neutralization":"Background Neutralization","syqon":"SyQon","hdr_fusion":"HDR Fusion","masks":"Masks","recombine_stars":"Recombine Stars","separate_stars":"Separate Stars","stretch":"Stretch","statistical":"Statistical Stretch","clahe":"CLAHE","palette_native":"Palette Studio","freeze":"Freeze","curves":"Curves","ghs":"Adaptive GHS","eq":"Spatial Equalizer","compressor":"Multiband Compressor","parametric":"Astro Parametric Equalizer","filament":"Nebula Filament Enhancer","filament_wavelet":"Filament Enhancer","palette":"Nebula Palette","colors":"Nebula Colors & Tone"}
 
 class Cancelled(Exception):
     pass
@@ -662,6 +663,20 @@ class Pipeline:
                         values=module['settings'].values()
                         output=process_colors(current,values,engine)
                         if any(values['tone'].get(k,0)!=0 for k in ('highlights','shadows','whites','blacks')):next_state='nonlinear'
+                    elif module['kind']=='filament_wavelet':
+                        settings=module['settings']
+                        analysis_key=(previous_key,divisor)
+                        def check_wavelet():
+                            if cancel.is_set():raise Cancelled()
+                        progress('Filament Enhancer')
+                        started=perf_counter()
+                        output,band_cache=filament_wavelet.apply(current,settings,divisor,
+                            engine.get('band_cache') if engine.get('analysis_key')==analysis_key else None,
+                            cache_limit=min(self.cache_budget//3,240*1024**2),check=check_wavelet)
+                        engine['analysis_key']=analysis_key
+                        engine['band_cache']=band_cache
+                        diagnostic=dict(elapsed=perf_counter()-started,divisor=divisor)
+                        note='Filament Enhancer: check appearance at Full resolution.' if divisor!=1 else ''
                     elif module['kind']=='filament':
                         settings=module['settings']
                         if min(current.shape[:2])<32 and settings.passes and settings.global_amount and any((settings.fine,settings.extended,settings.diffuse,settings.local_contrast)):
@@ -789,7 +804,7 @@ class Pipeline:
             geometries[module['id']]=native_shape
             offsets[module['id']]=offset
             if record['note']:notes.append(record['note'])
-            if module['kind'] in ('stretch','statistical','parametric','filament','palette','palette_native','multichannel_stretch','curves','recombine_stars','masks','background_neutralization'):
+            if module['kind'] in ('stretch','statistical','parametric','filament','filament_wavelet','palette','palette_native','multichannel_stretch','curves','recombine_stars','masks','background_neutralization'):
                 diagnostics[module['id']]=dict(record.get('diagnostic',{}),result_cached=result_cached)
                 if result_cached:diagnostics[module['id']]['elapsed']=0.
             if module['kind']=='compressor':
@@ -884,6 +899,7 @@ class Pipeline:
         if any(m['kind']=='clahe' for m in snapshot['modules']):data['versions']['clahe']=CLAHE_VERSION
         if any(m['kind']=='curves' for m in snapshot['modules']):data['versions']['curves']=CURVES_VERSION
         if any(m['kind']=='colors' for m in snapshot['modules']):data['versions']['colors']='12.4'
+        if any(m['kind']=='filament_wavelet' for m in snapshot['modules']):data['versions']['filament_wavelet']=filament_wavelet.VERSION
         if any(m['kind']=='filament' for m in snapshot['modules']):data['versions']['filament']='0.6.0-trial-b6'
         if any(m['kind']=='parametric' for m in snapshot['modules']):data['versions']['parametric']='0.2.2'
         if any(m['kind']=='compressor' for m in snapshot['modules']):data['versions']['compressor']='0.2.2'
@@ -905,9 +921,10 @@ class Pipeline:
             return dict(state_index=data['input']['state_index'],ghs=gs,integrated=True,modules=[dict(id=str(uuid.uuid4()),kind='eq',settings=eq,bypass=data['module']['bypass'],force=False)],divisor=data['preview_divisor'],format='Host document' if data['output']['format']=='Documento AstroSuite' else data['output']['format'],path=data['output']['path'])
         if data.get('schema')!=2 or data.get('application')!='AstroChain Prototype':raise ValueError('Unsupported project')
         if data['source']['sha256']!=self.fingerprint:raise ValueError('Select the same original image as the project.')
-        supported=dict(background_neutralization=BACKGROUND_VERSION,syqon=SYQON_VERSION,hdr_fusion=HDR_FUSION_VERSION,masks=MASKS_VERSION,recombine_stars=RECOMBINE_VERSION,separate_stars=STAR_VERSION,stretch=STRETCH_VERSION,statistical=STATISTICAL_VERSION,clahe=CLAHE_VERSION,palette_native=NATIVE_PALETTE_VERSION,freeze=FREEZE_VERSION,curves=CURVES_VERSION,ghs='0.4.1',spatial='0.1.2',compressor='0.2.2',parametric='0.2.2',filament='0.6.0-trial-b6',palette='9.7-nebula-0.6.8',colors='12.4',foraxx=FORAXX_VERSION,sky=SKY_VERSION)
+        supported=dict(background_neutralization=BACKGROUND_VERSION,syqon=SYQON_VERSION,hdr_fusion=HDR_FUSION_VERSION,masks=MASKS_VERSION,recombine_stars=RECOMBINE_VERSION,separate_stars=STAR_VERSION,stretch=STRETCH_VERSION,statistical=STATISTICAL_VERSION,clahe=CLAHE_VERSION,palette_native=NATIVE_PALETTE_VERSION,freeze=FREEZE_VERSION,curves=CURVES_VERSION,ghs='0.4.1',spatial='0.1.2',compressor='0.2.2',parametric='0.2.2',filament_wavelet=filament_wavelet.VERSION,filament='0.6.0-trial-b6',palette='9.7-nebula-0.6.8',colors='12.4',foraxx=FORAXX_VERSION,sky=SKY_VERSION)
         def version_supported(kind,version):
             if kind=='multichannel_stretch':return version==multichannel.VERSION
+            if kind=='filament_wavelet':return version in filament_wavelet.COMPATIBLE_VERSIONS
             if kind == 'background_neutralization':return version in ('0.1.0', BACKGROUND_VERSION)
             if kind=='masks':return version in MASKS_COMPATIBLE_VERSIONS
             if kind=='response_profiles':return version==response_profiles.VERSION
@@ -949,6 +966,7 @@ class Pipeline:
             if kind=='eq':p['gains']=tuple(p['gains']);return EqualizerSettings(**p)
             if kind=='palette':return PaletteSettings(**p)
             if kind=='colors':return ColorSettings(**p)
+            if kind=='filament_wavelet':return filament_wavelet.WaveletSettings(**p)
             if kind=='filament':return FilamentSettings(**p)
             if kind=='parametric':
                 p['bands']=tuple(ParametricBand(**b) for b in p['bands']);return ParametricSettings(**p)
@@ -981,6 +999,7 @@ class Pipeline:
             if m['kind']=='freeze' and data['versions'].get('freeze')!=FREEZE_VERSION:raise ValueError('Incompatible Freeze version')
             if m['kind']=='curves' and data['versions'].get('curves') not in ('0.1.0',CURVES_VERSION):raise ValueError('Incompatible Curves version')
             if m['kind']=='parametric' and data['versions'].get('parametric')!='0.2.2':raise ValueError('Incompatible Parametric Equalizer version')
+            if m['kind']=='filament_wavelet' and data['versions'].get('filament_wavelet') not in filament_wavelet.COMPATIBLE_VERSIONS:raise ValueError('Incompatible Filament Enhancer version')
             if m['kind']=='filament' and data['versions'].get('filament')!='0.6.0-trial-b6':raise ValueError('Incompatible Nebula Filament version')
             if m['kind'] in ('palette','colors') and data['versions'].get(m['kind'])!=supported[m['kind']]:raise ValueError('Incompatible Nebula version')
             ids.add(m['id']);node=dict(m);node['settings']=parse(m['kind'],m['settings'])

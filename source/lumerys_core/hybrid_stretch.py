@@ -180,6 +180,15 @@ class Transform:
         return tails(y, self.low, self.high)
 
 
+def sky_safe_reference(analysis):
+    """Use the common reference curve without a gas transition."""
+    b = analysis.sky
+    width = analysis.sigma * INITIAL.protection
+    x = np.unique(np.r_[np.linspace(0, 1, 8193), b - width, b, b + width])
+    return Transform(PchipInterpolator(x, reference(x)),
+                     min(.08, reference(b - width)), max(.82, reference(b + width)))
+
+
 def transition_valid(sky, sigma, p):
     start = p.center - p.width / 2
     end = p.center + p.width / 2

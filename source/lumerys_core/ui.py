@@ -7,10 +7,11 @@ import os
 import tempfile
 import threading
 import numpy as np
-from PyQt6.QtCore import QLocale, Qt, QObject, QRunnable, QThreadPool, QTimer, pyqtSignal
+from PyQt6.QtCore import QLocale, QPointF, Qt, QObject, QRunnable, QThreadPool, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QPushButton, QComboBox, QCheckBox, QDoubleSpinBox, QFileDialog, QMessageBox, QSplitter, QWidget, QScrollArea, QLineEdit, QSlider, QTabWidget, QGroupBox, QProgressBar)
 from .curve_scale import scale_selector
 from .palette_native import NativePaletteSettings
+from .filament_wavelet import WaveletSettings
 from .model import Pipeline, Cancelled, EqualizerSettings, ghs, identity_ghs, dynamics, MODULE_NAMES, ParametricSettings, parametric, FilamentSettings, PaletteSettings,ColorSettings
 from .vendor.ghs.ui import Control
 from .statistical_stretch import StatisticalSettings
@@ -267,20 +268,16 @@ class ChainDialog(InstrumentDialog):
         right=MetalPanel('footer');rl=QVBoxLayout(right);rl.setContentsMargins(5,5,5,5)
         self.canvas=NodeCanvas(self.open_inspector,on_add=self.add_module,on_change=self.graph_changed,on_remove=self.remove_module,on_bypass=self.toggle_node_bypass);rl.addWidget(self.canvas)
         legend=QLabel('<span style="color:#58c9b5">● Linear</span> &nbsp; <span style="color:#72aaff">● Both</span><br><span style="color:#e7b565">● Non-linear</span> &nbsp; <span style="color:#f1767c">● Incompatible</span>');legend.setWordWrap(True);legend.setStyleSheet('font-size:11px;padding:4px;');rl.addWidget(legend)
-        self.workflow_box=QGroupBox('Suggested starting workflow')
+        self.workflow_box=QGroupBox('Starting presets')
         workflow_layout=QVBoxLayout(self.workflow_box);workflow_layout.setContentsMargins(8,7,8,7);workflow_layout.setSpacing(4)
-        self.workflow_note=QLabel('Choose a route to insert its complete, connected node chain. Nodes stay editable; no final render or export starts automatically.')
+        self.workflow_note=QLabel('Choose the preset for your stacked linear RGB image. Nodes are editable; no final render or export starts automatically.')
         self.workflow_note.setWordWrap(True);self.workflow_note.setStyleSheet('color:#9aaec8;font-size:10px;');workflow_layout.addWidget(self.workflow_note)
         self.workflow_buttons={}
-        workflows=(
-            ('osc_rgb','Use OSC / RGB · Colors → GHS → Curves'),
-            ('narrowband','Use narrowband · Palette → GHS → Curves'),
-            ('foraxx','Use Foraxx · GHS → Palette → Curves'),
-        )
-        for key,title in workflows:
+        for key,title in (('broadband_rgb','Broadband RGB'),('dual_band','Dual Band · HOO')):
             button=QPushButton(title)
             button.clicked.connect(lambda checked=False,k=key:self.load_suggested_workflow(k))
-            self.workflow_buttons[key]=button;workflow_layout.addWidget(button)
+            self.workflow_buttons[key]=button
+            workflow_layout.addWidget(button)
         rl.addWidget(self.workflow_box)
         tools=QHBoxLayout()
         for title,fn in [('INPUT',lambda:self.open_inspector('input')),('+ Module',self.add_menu),('OUTPUT',lambda:self.open_inspector('output'))]:
@@ -367,43 +364,46 @@ class ChainDialog(InstrumentDialog):
         self.view.show_image(self.pipeline.source[::4,::4],self.pipeline.source.shape)
         keep_in_front(self.input_editor);keep_in_front(self.output_editor)
         self.loading=False
-        if self.pipeline.source.ndim==2:
-            self.workflow_note.setText('Mono input detected. The narrowband proposal uses registered Hα/OIII FITS channels; confirm alignment in Palette Studio. RGB shape alone cannot distinguish OSC from a narrowband composite.')
-        else:
-            self.workflow_note.setText('RGB input detected. OSC/RGB is a starting suggestion; choose narrowband if this is a narrowband composite. Foraxx requires used gas channels normalized to 0–1.')
+        if self.pipeline.source.ndim!=3 or self.pipeline.source.shape[-1]!=3:
+            self.workflow_note.setText('These presets require a stacked RGB image.')
+            for button in self.workflow_buttons.values():button.setEnabled(False)
         self.refresh_workflow_card();self.state_changed()
     def refresh_workflow_card(self):
         if hasattr(self,'workflow_box'):
             self.workflow_box.setVisible(not self.canvas.modules)
     def load_suggested_workflow(self,kind):
-        if self.canvas.modules:return
         sequences={
-            'osc_rgb':('colors','ghs','curves'),
-            'narrowband':('palette_native','ghs','curves'),
-            'foraxx':('ghs','palette_native','curves')
+            'broadband_rgb':('stretch','curves'),
+            'dual_band':('multichannel_stretch','palette_native','stretch','curves'),
         }
-        added=[];error=None
+        if kind not in sequences or self.canvas.modules or not self.workflow_buttons[kind].isEnabled():return
+        edges=list(self.canvas.edges)
+        input_pos=self.canvas.input.pos()
+        old_output_pos=self.canvas.output.pos()
+        pitch=self.canvas.PITCH
+        sequence=sequences[kind]
+        error=None
         self.loading=True
         try:
-            for module_kind in sequences.get(kind,()):
-                node=self.canvas.add_module(module_kind)
-                added.append(node)
-                if module_kind=='palette_native':
-                    editor=self.editors[node.key]
-                    if self.pipeline.source.ndim==2:
-                        editor.controls['source'].setCurrentText('fits_channels')
-                    if kind=='foraxx':
-                        editor.controls['palette'].setCurrentText('Foraxx HOO')
+            self.canvas.output.setPos(input_pos.x(),input_pos.y()+(len(sequence)+1)*pitch)
+            for index,module_kind in enumerate(sequence,1):
+                position=input_pos+QPointF(0,index*pitch)
+                node=self.canvas.add_module(module_kind,position=position)
+                if kind=='dual_band' and module_kind=='stretch':
+                    self.editors[node.key].bypass.setChecked(True)
         except Exception as exc:
             report_error(self.host, exc, 'workflow')
             error=exc
-            for node in reversed(added):
-                if node in self.canvas.modules:self.canvas.remove_module(node)
+            for node in reversed(self.canvas.modules.copy()):
+                self.canvas.remove_module(node)
+            self.canvas.output.setPos(old_output_pos)
+            self.canvas.edges[:]=edges
+            self.canvas.update_cables()
         finally:
             self.loading=False
         self.refresh_workflow_card();self.graph_changed()
-        if error is not None:self.status.setText('Could not add the suggested workflow: '+str(error));return
-        self.status.setText('Suggested nodes added and connected. Confirm the INPUT data state and review each module before rendering.')
+        if error is not None:self.status.setText('Could not add the starting preset: '+str(error));return
+        self.status.setText(self.workflow_buttons[kind].text()+' added. Confirm Linear in INPUT for an unstretched stack.')
     def request_sky_search(self,editor):
         if self.busy:
             editor.sky_status.setText('Wait for the current processing to finish.')
@@ -766,7 +766,7 @@ class ChainDialog(InstrumentDialog):
         menu.exec(QCursor.pos())
 
     def add_module(self,node):
-        settings=HDRFusionSettings() if node.kind=='hdr_fusion' else StatisticalSettings() if node.kind=='statistical' else ClaheSettings() if node.kind=='clahe' else NativePaletteSettings() if node.kind=='palette_native' else FreezeSettings() if node.kind=='freeze' else CurveSettings() if node.kind=='curves' else self.pipeline.initial if node.kind=='ghs' else dynamics.Settings(mode='multiband') if node.kind=='compressor' else ParametricSettings() if node.kind=='parametric' else FilamentSettings() if node.kind=='filament' else PaletteSettings() if node.kind=='palette' else ColorSettings() if node.kind=='colors' else EqualizerSettings()
+        settings=HDRFusionSettings() if node.kind=='hdr_fusion' else StatisticalSettings() if node.kind=='statistical' else ClaheSettings() if node.kind=='clahe' else NativePaletteSettings() if node.kind=='palette_native' else FreezeSettings() if node.kind=='freeze' else CurveSettings() if node.kind=='curves' else self.pipeline.initial if node.kind=='ghs' else dynamics.Settings(mode='multiband') if node.kind=='compressor' else ParametricSettings() if node.kind=='parametric' else WaveletSettings() if node.kind=='filament_wavelet' else FilamentSettings() if node.kind=='filament' else PaletteSettings() if node.kind=='palette' else ColorSettings() if node.kind=='colors' else EqualizerSettings()
         self.kinds[node.key]=node.kind
         if node.kind=='syqon':
             from .syqon_editor import SyqonEditor
@@ -816,6 +816,9 @@ class ChainDialog(InstrumentDialog):
         elif node.kind=='colors':
             from .color_editor import ColorEditor
             self.editors[node.key]=ColorEditor(self,settings,MODULE_NAMES[node.kind]+' · '+str(node.serial))
+        elif node.kind=='filament_wavelet':
+            from .filament_wavelet_editor import WaveletEditor
+            self.editors[node.key]=WaveletEditor(self,settings,MODULE_NAMES[node.kind]+' · '+str(node.serial))
         elif node.kind=='filament':
             from .filament_editor import FilamentEditor
             self.editors[node.key]=FilamentEditor(self,settings,MODULE_NAMES[node.kind]+' · '+str(node.serial))
@@ -1135,7 +1138,7 @@ class ChainDialog(InstrumentDialog):
                     continue
                 if editor is not None and editor.kind == 'masks':
                     editor.accept_diagnostic(diagnostic, payload.get('snapshot',{}).get('revision'))
-                if editor is not None and editor.kind in ('stretch','statistical','compressor','parametric','filament','palette','palette_native','curves','freeze','recombine_stars','background_neutralization','multichannel_stretch'):editor.update_diagnostics(diagnostic)
+                if editor is not None and editor.kind in ('stretch','statistical','compressor','parametric','filament','filament_wavelet','palette','palette_native','curves','freeze','recombine_stars','background_neutralization','multichannel_stretch'):editor.update_diagnostics(diagnostic)
         if payload.get('display_only'):
             self.busy=False;self.render_button.setEnabled(True);self.export_button.setEnabled(True)
             if payload['epoch']==self.display_epoch and payload['revision']==self.revision:

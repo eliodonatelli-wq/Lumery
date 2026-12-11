@@ -60,7 +60,7 @@ class RegionJob(QRunnable):
                                 warnings.append(MODULE_NAMES[m['kind']]+' · '+cached[1].message)
                         else:
                             warnings.append(MODULE_NAMES[m['kind']]+' · full reference unavailable')
-                    if not m['bypass'] and m['kind'] in ('filament','hdr_fusion','stretch','masks','clahe','recombine_stars'):
+                    if not m['bypass'] and m['kind'] in ('filament','filament_wavelet','hdr_fusion','stretch','masks','clahe','recombine_stars'):
                         warnings.append(MODULE_NAMES[m['kind']]+' · regional analysis')
                     if m['id']==point:break
             if region is None or region.roi_stamps!=stamps:

@@ -1,1 +1,1 @@
-__version__ = "0.11.0-rc8.dev21-syqon-stars"
+__version__ = "0.11.0-rc10"

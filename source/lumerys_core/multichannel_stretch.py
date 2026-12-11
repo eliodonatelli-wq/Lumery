@@ -127,25 +127,33 @@ def render(image, settings, load, cache, producer, offset, state, cancel):
     for i, (pedestal, suggestion) in enumerate(zip(analysis.offsets, analysis.suggestions)):
         check()
         params = settings.parameters[i] or suggestion or hybrid.INITIAL
-        if i < len(records) and records[i][0] == params:
+        if (i < len(records) and records[i][0] == params
+                and (not records[i][3] or settings.parameters[i] is None)):
             new.append(records[i])
             continue
+        fallback = False
         try:
             curve = hybrid.build_curve(analysis, params)
         except ValueError as exc:
-            raise ValueError(f'{hybrid.GASES[i]}: {exc}. Settings kept. {analysis.message}') from exc
+            if settings.parameters[i] is not None or analysis.sky is None:
+                raise ValueError(f'{hybrid.GASES[i]}: {exc}. Settings kept. {analysis.message}') from exc
+            curve = hybrid.sky_safe_reference(analysis)
+            fallback = True
         plane = np.empty(raw.shape[:2], dtype=np.float64)
         for start in range(0, len(plane), 256):
             check()
             plane[start:start+256] = curve(raw[start:start+256, :, i] + pedestal)
         plane.setflags(write=False)
-        new.append((params, plane, curve(np.linspace(0, 1, 320))))
+        new.append((params, plane, curve(np.linspace(0, 1, 320)), fallback))
     check()
     cache['planes'] = tuple(new)
     planes = tuple(record[1] for record in new)
     sii_origin = 'synthetic' if native.synthetic else 'supplied' if count == 3 else 'absent'
     bundle = GasBundle(producer, planes, settings.source, raw.shape[:2], offset, 'nonlinear', sii_origin)
     message = analysis.message
+    fallback_gases = [gas for gas, record in zip(hybrid.GASES, new) if record[3]]
+    if fallback_gases:
+        message += '\n' + ', '.join(fallback_gases) + ': using the conservative reference stretch to preserve the measured sky; no Auto transition applied.'
     if settings.source == 'rgb_estimate':
         message += '\nEstimated RGB gases. Stellar peaks may bias OIII P97.'
     diagnostic = dict(sii_origin=sii_origin, message=message, sky=analysis.sky, sigma=analysis.sigma, anchored=analysis.sky is not None,

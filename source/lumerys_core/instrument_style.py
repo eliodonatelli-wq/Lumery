@@ -184,7 +184,7 @@ def draw_module_icon(painter, kind, accent, rect=QRectF(18, 23, 30, 30)):
     elif kind=='parametric':
         for x,h in ((5,17),(15,27),(25,12)):
             painter.drawLine(QPointF(x,27),QPointF(x,27-h))
-    elif kind=='filament':
+    elif kind in ('filament','filament_wavelet'):
         for i in range(101):
             t=i/100*math.pi*4.3
             r=1+i/100*12
