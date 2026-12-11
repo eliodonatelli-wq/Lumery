@@ -6,14 +6,14 @@ Lumerys provides an interactive astrophotography workflow with a shared processi
 
 | Application | Download | Installation |
 | --- | --- | --- |
-| Astro Suite Pro | [RC10 prerelease](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc10) | Extract the `lumerys_rc10` folder into the Astro Suite Pro user scripts folder, reload scripts, and choose **Environments → Lumerys RC10**. |
+| Astro Suite Pro | [RC11 ZIP](https://github.com/eliodonatelli-wq/Lumery/releases/download/v0.11.0-rc11/Lumerys_0.11.0-rc11_AstroSuite.zip) | Extract the `lumerys_rc11` folder into the Astro Suite Pro user scripts folder, reload scripts, and choose **Environments → Lumerys RC11**. |
 | Siril | [RC2 download](https://github.com/eliodonatelli-wq/Lumery/releases/download/v0.11.0-rc2/Lumerys_0.11.0-rc2_Siril.zip) | Extract `Lumerys_Siril.py` and `_lumerys_shared_lib.zip` into a configured Siril scripts folder, run `reloadscripts`, open an image and choose **Scripts → Python Scripts → Scripts → Lumerys_Siril.py**. |
 
-RC10 is for Astro Suite Pro only. It adds Filament Enhancer with three independently adjustable wavelet bands and a Global Mix, plus an alphabetized module menu and starter workflows for Broadband RGB and Dual Band HOO. For Siril, use RC2. [RC2 release notes and verification manifest](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc2).
+[RC11](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc11) adds color replacement with a source eyedropper and independent hue limits, original/modified references for selective controls, and global Temperature and Tint in Nebula Colors & Tone. It retains Filament Enhancer and the starter workflows from RC10. For Siril, use RC2. [RC2 release notes and verification manifest](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc2).
 
 ## User manuals
 
-**Astro Suite Pro, earlier RC7 manuals** (not updated for RC10)
+**Astro Suite Pro, earlier RC7 manuals** (not updated for RC11)
 
 - [Manuale utente in italiano (PDF)](https://github.com/eliodonatelli-wq/Lumery/releases/download/v0.11.0-rc7/Lumerys_Manuale_IT_0.11.0-rc7.pdf)
 - [English user manual (PDF)](https://github.com/eliodonatelli-wq/Lumery/releases/download/v0.11.0-rc7/Lumerys_User_Manual_EN_0.11.0-rc7.pdf)
@@ -45,7 +45,7 @@ Windows validation, full cancellation testing and broader numerical coverage rem
 
 ## Development
 
-The default branch contains the shared source and build instructions for the RC2 host packages. See the [RC10 tag](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc10) for the Astro Suite Pro RC10 source and release.
+The default branch contains the shared source and build instructions for the RC2 host packages. See the [RC11 tag](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc11) for the Astro Suite Pro RC11 source and release.
 
 - `source/lumerys_core` contains the shared pipeline and Qt interface.
 - `source/lumerys_shared_masks` contains the shared mask components.
