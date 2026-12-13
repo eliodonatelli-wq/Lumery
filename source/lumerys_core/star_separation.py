@@ -20,11 +20,12 @@ def check_cancel(cancel):
         raise Cancelled()
 
 
-def run_cli(command, folder, cancel):
+def run_cli(command, folder, cancel, progress=lambda _message: None):
     check_cancel(cancel)
     with (folder / 'starnet.log').open('w+b') as log:
         with subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL,
                               stdout=log, stderr=subprocess.STDOUT) as process:
+            progress('StarNet 2.1 is running…')
             while process.poll() is None:
                 if cancel.wait(0.1):
                     process.terminate()
@@ -104,9 +105,9 @@ def separate(source, crop, executable, weights, cancel, progress, *, state="line
         if not cv2.imwrite(str(ingress), bgr, [cv2.IMWRITE_TIFF_COMPRESSION, 1]):
             raise ValueError('Could not write the temporary StarNet TIFF.')
         del bgr, encoded
-        progress('Running StarNet 2.1…')
+        progress('Starting StarNet 2.1…')
         run_cli([str(executable), '--input', str(ingress), '--output', str(egress),
-                 '--mask', str(mask), '--weights', str(weights)], folder, cancel)
+                 '--mask', str(mask), '--weights', str(weights)], folder, cancel, progress)
         if not egress.is_file():
             raise ValueError('StarNet did not produce a starless image.')
         decoded = cv2.imread(str(egress), cv2.IMREAD_UNCHANGED)

@@ -4,8 +4,65 @@ from PyQt6.QtGui import QColor, QPen, QBrush, QFont, QPainter, QPainterPath, QLi
 from .instrument_style import paint_metal, draw_module_icon
 from PyQt6.QtWidgets import QGraphicsView, QGraphicsScene, QMenu, QGraphicsRectItem, QGraphicsItem, QGraphicsObject, QGraphicsPathItem
 
-MODULE_CATALOG=(('syqon','SyQon'),('masks','Masks'),('separate_stars','Separate Stars…'),('recombine_stars','Recombine Stars…'),('stretch','Stretch'),('multichannel_stretch','Multichannel Stretch'),('hdr_fusion','HDR Fusion'),('clahe','CLAHE'),('palette_native','Palette Studio'),('background_neutralization','Background Neutralization'),('ghs','Adaptive GHS Stretch'),('statistical','Statistical Stretch'),('eq','Spatial Equalizer'),('compressor','Multiband Compressor'),('parametric','Astro Parametric Equalizer'),('filament_wavelet','Filament Enhancer'),('colors','Nebula Colors & Tone'),('curves','Curves'),('freeze','Freeze · native checkpoint'))
+# Legacy ghs, statistical, eq and parametric nodes still load by explicit kind.
+MODULE_CATALOG=(('syqon','SyQon'),('masks','Masks'),('separate_stars','Separate Stars…'),('recombine_stars','Recombine Stars…'),('stretch','Stretch'),('multichannel_stretch','Multichannel Stretch'),('hdr_fusion','HDR Fusion'),('clahe','CLAHE'),('palette_native','Palette Studio'),('background_neutralization','Background Neutralization'),('compressor','Multiband Compressor'),('filament_wavelet','Filament Enhancer'),('colors','Color & Tone'),('curves','Curves'),('freeze','Freeze · native checkpoint'))
 MODULE_CATALOG=tuple(sorted(MODULE_CATALOG,key=lambda entry:entry[1].casefold()))
+
+# Category styling is independent of the compatibility and execution state.
+_LINEAR, _COLOR, _DETAIL, _SERVICE = '#417BB5', '#D99036', '#8C62B8', '#858B92'
+_NODE_CATEGORY_COLORS = {
+    'stretch': (_LINEAR,),
+    'multichannel_stretch': (_LINEAR,),
+    'hdr_fusion': (_LINEAR,),
+    'clahe': (_DETAIL,),
+    'masks': (_SERVICE,),
+    'freeze': (_SERVICE,),
+    'separate_stars': (_SERVICE,),
+    'recombine_stars': (_SERVICE,),
+    'palette_native': (_LINEAR, _COLOR),
+    'colors': (_LINEAR, _COLOR),
+    'curves': (_LINEAR, _COLOR),
+    'background_neutralization': (_LINEAR, _COLOR),
+    'filament_wavelet': (_LINEAR, _DETAIL),
+    'compressor': (_LINEAR, _DETAIL),
+    'syqon': (_LINEAR, _DETAIL),
+}
+
+
+_INCOMPATIBLE_EDGE = '#f1767c'
+
+
+def module_legend_html():
+    def swatch(*colors):
+        return ''.join(f'<span style="color:{color}">■</span>' for color in colors)
+
+    return (
+        f'{swatch(_LINEAR)} Linear &nbsp; {swatch(_SERVICE)} Service<br>'
+        f'{swatch(_COLOR)} Non-linear · Color &nbsp; {swatch(_DETAIL)} Non-linear · Detail<br>'
+        f'{swatch(_LINEAR, _COLOR)} {swatch(_LINEAR, _DETAIL)} Both phases &nbsp; '
+        f'<span style="color:{_INCOMPATIBLE_EDGE}">□</span> Red outline: incompatible'
+    )
+
+
+def _paint_node_category(painter, rect, colors):
+    # Tinted halves and a solid stripe share the same exact vertical division.
+    # Leave the perimeter to the existing selection / compatibility indicators.
+    body = rect.adjusted(1.5, 1.5, -1.5, -1.5)
+    width = body.width() / len(colors)
+    clip = QPainterPath()
+    clip.addRoundedRect(body, 3.5, 3.5)
+    painter.save()
+    try:
+        painter.setClipPath(clip, Qt.ClipOperation.IntersectClip)
+        for index, value in enumerate(colors):
+            left = body.left() + index * width
+            tint = QColor(value)
+            tint.setAlpha(24)
+            painter.fillRect(QRectF(left, body.top(), width, body.height()), tint)
+            painter.fillRect(QRectF(left, body.top(), width, 7), QColor(value))
+    finally:
+        painter.restore()
+
 
 class Port(QGraphicsObject):
     def __init__(self,node,direction):
@@ -81,14 +138,17 @@ class Node(QGraphicsRectItem):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(0,0,0,100));painter.drawRoundedRect(QRectF(1,3,270,76),5,5)
         paint_metal(painter,self.rect(),'node',5)
-        edge='#f1767c' if self.compatibility=='invalid' else self.accent if self.isSelected() or self.hovered else '#798b91'
+        colors = _NODE_CATEGORY_COLORS.get(self.kind) if not self.permanent else None
+        if colors:
+            _paint_node_category(painter, self.rect(), colors)
+        edge=_INCOMPATIBLE_EDGE if self.compatibility=='invalid' else self.accent if self.isSelected() or self.hovered else '#798b91'
         painter.setPen(QPen(QColor(edge),1.1));painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(self.rect().adjusted(.6,.6,-.6,-.6),5,5)
         painter.setPen(Qt.PenStyle.NoPen);painter.setBrush(QColor(self.accent));painter.drawRoundedRect(QRectF(1.5,9,3,58),1.5,1.5)
         paint_metal(painter,QRectF(13,17,40,42),'well',4)
         draw_module_icon(painter,self.key if self.permanent else self.kind,self.accent)
         painter.setPen(QColor('#e1e8f3'));painter.setFont(QFont('Arial',11,QFont.Weight.DemiBold))
-        name='SyQon' if self.kind=='syqon' else 'INPUT' if self.key=='input' else 'OUTPUT' if self.key=='output' else 'Masks' if self.kind=='masks' else 'Background Neutralization' if self.kind=='background_neutralization' else 'Multichannel Stretch' if self.kind=='multichannel_stretch' else 'Palette Studio' if self.kind=='palette_native' else 'Recombine Stars' if self.kind=='recombine_stars' else 'Separate Stars' if self.kind=='separate_stars' else 'Stretch' if self.kind=='stretch' else 'HDR Fusion' if self.kind=='hdr_fusion' else 'Statistical Stretch' if self.kind=='statistical' else 'Adaptive GHS' if self.kind=='ghs' else 'Compressor' if self.kind=='compressor' else 'Parametric EQ' if self.kind=='parametric' else 'Nebula Filament' if self.kind=='filament' else 'Filament Enhancer' if self.kind=='filament_wavelet' else 'Nebula Palette' if self.kind=='palette' else 'Nebula Colors' if self.kind=='colors' else 'Freeze' if self.kind=='freeze' else 'CLAHE' if self.kind=='clahe' else 'Curves' if self.kind=='curves' else 'Spatial Equalizer'
+        name='SyQon' if self.kind=='syqon' else 'INPUT' if self.key=='input' else 'OUTPUT' if self.key=='output' else 'Masks' if self.kind=='masks' else 'Background Neutralization' if self.kind=='background_neutralization' else 'Multichannel Stretch' if self.kind=='multichannel_stretch' else 'Palette Studio' if self.kind=='palette_native' else 'Recombine Stars' if self.kind=='recombine_stars' else 'Separate Stars' if self.kind=='separate_stars' else 'Stretch' if self.kind=='stretch' else 'HDR Fusion' if self.kind=='hdr_fusion' else 'Statistical Stretch' if self.kind=='statistical' else 'Adaptive GHS' if self.kind=='ghs' else 'Compressor' if self.kind=='compressor' else 'Parametric EQ' if self.kind=='parametric' else 'Nebula Filament' if self.kind=='filament' else 'Filament Enhancer' if self.kind=='filament_wavelet' else 'Nebula Palette' if self.kind=='palette' else 'Color & Tone' if self.kind=='colors' else 'Freeze' if self.kind=='freeze' else 'CLAHE' if self.kind=='clahe' else 'Curves' if self.kind=='curves' else 'Spatial Equalizer'
         painter.drawText(QRectF(64,17,192,23),name)
         painter.setFont(QFont('Arial',9));painter.setPen(QColor('#adbdc5'))
         subtitle='Original data · no stretch' if self.key=='input' else 'Rendering and export' if self.key=='output' else ({'linear':'Linear','nonlinear':'Non-linear','either':'Both'}[self.requirement]+' · '+str(self.serial).zfill(2))
@@ -136,7 +196,7 @@ class NodeCanvas(QGraphicsView):
         self.update_cables()
     def note(self,text,x,y,size=10,color='#94a4bb'):
         t=self.scene().addText(text,QFont('Arial',size));t.setDefaultTextColor(QColor(color));t.setPos(x,y)
-    def add_module(self,kind='eq',identifier=None,position=None,edge=None):
+    def add_module(self,kind='stretch',identifier=None,position=None,edge=None):
         import uuid
         if kind not in ('background_neutralization','syqon','hdr_fusion','separate_stars','recombine_stars','clahe','statistical','ghs','eq','compressor','parametric','filament','filament_wavelet','palette','colors','curves','freeze','palette_native','multichannel_stretch','stretch','masks'):raise ValueError('Unsupported module')
         if edge is not None:
@@ -260,7 +320,7 @@ class NodeCanvas(QGraphicsView):
         menu=QMenu(self)
         add=menu.addMenu('Add module')
         for kind,title in MODULE_CATALOG:
-            action=add.addAction(title);action.triggered.connect(lambda checked=False,k=kind:self.add_module(k,position=self.mapToScene(self.viewport().mapFromGlobal(position))))
+            action=add.addAction(title.replace("&", "&&"));action.triggered.connect(lambda checked=False,k=kind:self.add_module(k,position=self.mapToScene(self.viewport().mapFromGlobal(position))))
         if node is not None:
             menu.addSeparator();menu.addAction('Open controls',lambda:self.open_panel(node.key))
             if not node.permanent:
@@ -284,7 +344,7 @@ class NodeCanvas(QGraphicsView):
             menu=QMenu(self);insert=menu.addMenu('Insert module here')
             edge=cable.edge;point=self.mapToScene(event.pos())
             for kind,title in MODULE_CATALOG:
-                insert.addAction(title,lambda checked=False,k=kind,e=edge,p=point:self.insert_module(k,e,p))
+                insert.addAction(title.replace("&", "&&"),lambda checked=False,k=kind,e=edge,p=point:self.insert_module(k,e,p))
             menu.addSeparator();menu.addAction('Disconnect cable',lambda:self.disconnect(edge));menu.exec(event.globalPos())
         else:self.module_menu(event.globalPos(),self.node_at(event.pos()))
     def mouseDoubleClickEvent(self,event):
@@ -294,6 +354,6 @@ class NodeCanvas(QGraphicsView):
         else:
             menu=QMenu(self)
             for kind,title in MODULE_CATALOG:
-                action=menu.addAction(title);action.triggered.connect(lambda checked=False,k=kind:self.add_module(k,position=self.mapToScene(event.pos())))
+                action=menu.addAction(title.replace("&", "&&"));action.triggered.connect(lambda checked=False,k=kind:self.add_module(k,position=self.mapToScene(event.pos())))
             menu.exec(event.globalPosition().toPoint())
         event.accept()

@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 from PyQt6.QtCore import QRunnable, QSignalBlocker, Qt
-from PyQt6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PyQt6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout
 
 from .crop_preview import CropPreview
 from .diagnostics import format_error
@@ -93,6 +93,12 @@ class StarSeparationEditor(InstrumentDialog):
         self.status = QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.activity = QProgressBar()
+        self.activity.setAccessibleName('StarNet activity')
+        self.activity.setRange(0, 0)
+        self.activity.setTextVisible(False)
+        self.activity.hide()
+        layout.addWidget(self.activity)
         self.refresh()
 
     def settings(self):
@@ -241,13 +247,14 @@ class StarSeparationEditor(InstrumentDialog):
         self.pick.setChecked(False)
         self.refresh()
 
-    def launch(self, phase, operation):
+    def launch(self, phase, operation, *, starnet=False):
         self.phase = phase
         self.event = threading.Event()
         self.owner.busy = True
         self.owner.cancel_token = self.event
         self.refresh()
-        self.status.setText('Preparing native input…')
+        self.status.setText('Preparing StarNet input…' if starnet else 'Preparing native input…')
+        self.activity.setVisible(starnet)
         self.owner.pool.start(SeparationJob(self.event, self.events, operation))
 
     def start(self):
@@ -279,7 +286,7 @@ class StarSeparationEditor(InstrumentDialog):
                 images = separate_axiom(pixels, crop, settings.engine, self.event, self.events.progress.emit,
                                         state=input_state)
             return StarPair.capture(stamp, images, offset, input_state)
-        self.launch('pair', process)
+        self.launch('pair', process, starnet=settings.engine == 'starnet')
 
     def cancel(self):
         if self.event is not None:
@@ -289,6 +296,7 @@ class StarSeparationEditor(InstrumentDialog):
     def finished(self, payload):
         cancelled = self.event.is_set()
         self.event = None
+        self.activity.hide()
         self.owner.busy = False
         if cancelled or not payload:
             self.status.setText('Job cancelled.')

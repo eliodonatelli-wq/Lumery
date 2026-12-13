@@ -6,14 +6,14 @@ Lumerys provides an interactive astrophotography workflow with a shared processi
 
 | Application | Download | Installation |
 | --- | --- | --- |
-| Astro Suite Pro | [RC11 ZIP](https://github.com/eliodonatelli-wq/Lumery/releases/download/v0.11.0-rc11/Lumerys_0.11.0-rc11_AstroSuite.zip) | Extract the `lumerys_rc11` folder into the Astro Suite Pro user scripts folder, reload scripts, and choose **Environments → Lumerys RC11**. |
+| Astro Suite Pro | [RC12 ZIP](https://github.com/eliodonatelli-wq/Lumery/releases/download/v0.11.0-rc12/Lumerys_0.11.0-rc12_AstroSuite.zip) | Extract the `lumerys_rc12` folder into the Astro Suite Pro user scripts folder, reload scripts, and choose **Environments → Lumerys RC12**. |
 | Siril | [RC2 download](https://github.com/eliodonatelli-wq/Lumery/releases/download/v0.11.0-rc2/Lumerys_0.11.0-rc2_Siril.zip) | Extract `Lumerys_Siril.py` and `_lumerys_shared_lib.zip` into a configured Siril scripts folder, run `reloadscripts`, open an image and choose **Scripts → Python Scripts → Scripts → Lumerys_Siril.py**. |
 
 [RC11](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc11) adds color replacement with a source eyedropper and independent hue limits, original/modified references for selective controls, and global Temperature and Tint in Nebula Colors & Tone. It retains Filament Enhancer and the starter workflows from RC10. For Siril, use RC2. [RC2 release notes and verification manifest](https://github.com/eliodonatelli-wq/Lumery/releases/tag/v0.11.0-rc2).
 
 ## User manuals
 
-**Astro Suite Pro, earlier RC7 manuals** (not updated for RC11)
+**Astro Suite Pro, earlier RC7 manuals** (not updated for RC12)
 
 - [Manuale utente in italiano (PDF)](https://github.com/eliodonatelli-wq/Lumery/releases/download/v0.11.0-rc7/Lumerys_Manuale_IT_0.11.0-rc7.pdf)
 - [English user manual (PDF)](https://github.com/eliodonatelli-wq/Lumery/releases/download/v0.11.0-rc7/Lumerys_User_Manual_EN_0.11.0-rc7.pdf)

@@ -51,7 +51,7 @@ from lumerys_shared_masks.universal_mask import blend as blend_universal, resolv
 
 from .syqon import SyqonSettings, VERSION as SYQON_VERSION, STUDIO as SYQON_STUDIO, valid_result
 
-MODULE_NAMES={"multichannel_stretch":"Multichannel Stretch","background_neutralization":"Background Neutralization","syqon":"SyQon","hdr_fusion":"HDR Fusion","masks":"Masks","recombine_stars":"Recombine Stars","separate_stars":"Separate Stars","stretch":"Stretch","statistical":"Statistical Stretch","clahe":"CLAHE","palette_native":"Palette Studio","freeze":"Freeze","curves":"Curves","ghs":"Adaptive GHS","eq":"Spatial Equalizer","compressor":"Multiband Compressor","parametric":"Astro Parametric Equalizer","filament":"Nebula Filament Enhancer","filament_wavelet":"Filament Enhancer","palette":"Nebula Palette","colors":"Nebula Colors & Tone"}
+MODULE_NAMES={"multichannel_stretch":"Multichannel Stretch","background_neutralization":"Background Neutralization","syqon":"SyQon","hdr_fusion":"HDR Fusion","masks":"Masks","recombine_stars":"Recombine Stars","separate_stars":"Separate Stars","stretch":"Stretch","statistical":"Statistical Stretch","clahe":"CLAHE","palette_native":"Palette Studio","freeze":"Freeze","curves":"Curves","ghs":"Adaptive GHS","eq":"Spatial Equalizer","compressor":"Multiband Compressor","parametric":"Astro Parametric Equalizer","filament":"Nebula Filament Enhancer","filament_wavelet":"Filament Enhancer","palette":"Nebula Palette","colors":"Color & Tone"}
 
 class Cancelled(Exception):
     pass
@@ -1024,7 +1024,7 @@ class Pipeline:
             if m['kind']=='filament_wavelet' and data['versions'].get('filament_wavelet') not in filament_wavelet.COMPATIBLE_VERSIONS:raise ValueError('Incompatible Filament Enhancer version')
             if m['kind']=='filament' and data['versions'].get('filament')!='0.6.0-trial-b6':raise ValueError('Incompatible Nebula Filament version')
             if m['kind']=='palette' and data['versions'].get('palette')!=supported['palette']:raise ValueError('Incompatible Nebula Palette version')
-            if m['kind']=='colors' and data['versions'].get('colors') not in ('12.4','12.5'):raise ValueError('Incompatible Nebula Colors version')
+            if m['kind']=='colors' and data['versions'].get('colors') not in ('12.4','12.5'):raise ValueError('Incompatible Color & Tone version')
             ids.add(m['id']);node=dict(m);node['settings']=parse(m['kind'],m['settings'])
             if m['kind']=='palette_native' and 'statistical' in node['settings'].gas_stretch_methods and data['versions'].get('statistical')!=STATISTICAL_VERSION:raise ValueError('Incompatible gas Statistical Stretch version')
             if ((node['settings'].extraction_method if m['kind']=='palette_native' else node['settings'].values()['extraction_method'] if m['kind']=='palette' else 'matrix')==spectral.METHOD and data['versions'].get('spectral_extraction')!=spectral.VERSION):raise ValueError('Incompatible experimental extraction version')

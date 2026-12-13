@@ -53,7 +53,7 @@ def process(image, values, cache=None, working_range=None, picker=False, check=N
     if (ch and not picker and source.ndim == 3 and source.shape[-1] == 3
             and source.dtype.kind == 'f' and source.shape[0]*source.shape[1] > 4_000_000):
         if not np.isfinite(source).all():
-            raise ValueError('Nebula Colors requires finite numeric RGB data.')
+            raise ValueError('Color & Tone requires finite numeric RGB data.')
         ref = working_range or native_range(source)
         dtype = np.float32 if ref == (0., 1.) else source.dtype
         out = np.empty(source.shape,dtype=dtype)
@@ -79,9 +79,9 @@ def process(image, values, cache=None, working_range=None, picker=False, check=N
             # channels with one shared scale and offset, leaving headroom at
             # both ends so the mixer does not clip the source extrema.
             if source.ndim != 3 or source.shape[-1] != 3 or not source.size:
-                raise ValueError('Nebula Colors requires a non-empty RGB image.')
+                raise ValueError('Color & Tone requires a non-empty RGB image.')
             if source.dtype.kind not in 'uif' or not np.isfinite(source).all():
-                raise ValueError('Nebula Colors requires finite numeric RGB data.')
+                raise ValueError('Color & Tone requires finite numeric RGB data.')
             data = source.astype(np.float64, copy=False)
             offset, scale = native_range(data)
             working = ((data - offset) / scale).astype(np.float32)

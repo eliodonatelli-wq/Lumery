@@ -25,7 +25,7 @@ from .curve_preview import CurvePreview as ImagePreview
 from .instrument_style import STYLE, InstrumentDialog, MetalPanel, ContentComboBox
 from .panels import keep_in_front
 from .slider_spacing import compact_sliders
-from .node_canvas import MODULE_CATALOG
+from .node_canvas import MODULE_CATALOG, module_legend_html
 from .freeze import FreezeSettings, capture as capture_freeze,signature as freeze_signature
 from .diagnostics import format_error, log_report, report_error
 from lumerys_shared_masks.chain_state import photographic_modules
@@ -272,7 +272,11 @@ class ChainDialog(InstrumentDialog):
         from .node_canvas import NodeCanvas
         right=MetalPanel('footer');rl=QVBoxLayout(right);rl.setContentsMargins(5,5,5,5)
         self.canvas=NodeCanvas(self.open_inspector,on_add=self.add_module,on_change=self.graph_changed,on_remove=self.remove_module,on_bypass=self.toggle_node_bypass);rl.addWidget(self.canvas)
-        legend=QLabel('<span style="color:#58c9b5">● Linear</span> &nbsp; <span style="color:#72aaff">● Both</span><br><span style="color:#e7b565">● Non-linear</span> &nbsp; <span style="color:#f1767c">● Incompatible</span>');legend.setWordWrap(True);legend.setStyleSheet('font-size:11px;padding:4px;');rl.addWidget(legend)
+        legend = QLabel(module_legend_html())
+        legend.setObjectName('ModuleColorLegend')
+        legend.setWordWrap(True)
+        legend.setStyleSheet('font-size:11px;padding:4px;')
+        rl.addWidget(legend)
         self.workflow_box=QGroupBox('Starting presets')
         workflow_layout=QVBoxLayout(self.workflow_box);workflow_layout.setContentsMargins(8,7,8,7);workflow_layout.setSpacing(4)
         self.workflow_note=QLabel('Choose the preset for your stacked linear RGB image. Nodes are editable; no final render or export starts automatically.')
@@ -293,7 +297,7 @@ class ChainDialog(InstrumentDialog):
         self.state=ContentComboBox();self.state.addItems(['Automatic · confirmation required','Linear','Already non-linear'])
         self.state_note=QLabel();self.state_note.setWordWrap(True)
         input_form.addRow('Data state',self.state);input_form.addRow(self.state_note)
-        hint=QLabel('INPUT preserves the pixels. Preview Auto GHS affects only the display. Add an Adaptive GHS node to stretch the data.');hint.setWordWrap(True);input_form.addRow(hint)
+        hint=QLabel('INPUT preserves the pixels. Preview Auto GHS affects only the display. Add a Stretch node to stretch the data.');hint.setWordWrap(True);input_form.addRow(hint)
         self.state.currentIndexChanged.connect(self.state_changed)
         state_panel=MetalPanel('footer');statebar=QHBoxLayout(state_panel);statebar.setContentsMargins(8,5,8,5);statebar.addWidget(QLabel('INPUT state'));self.main_state=ContentComboBox();self.main_state.addItems(['Automatic · confirmation required','Linear','Already non-linear']);statebar.addWidget(self.main_state);statebar.addStretch(1)
         self.main_state.currentIndexChanged.connect(self.state.setCurrentIndex)
@@ -837,7 +841,7 @@ class ChainDialog(InstrumentDialog):
         from PyQt6.QtWidgets import QMenu
         from PyQt6.QtGui import QCursor
         menu=QMenu(self)
-        for kind,title in MODULE_CATALOG:menu.addAction(title,lambda k=kind:self.canvas.add_module(k))
+        for kind,title in MODULE_CATALOG:menu.addAction(title.replace("&", "&&"),lambda k=kind:self.canvas.add_module(k))
         menu.exec(QCursor.pos())
 
     def add_module(self,node):
